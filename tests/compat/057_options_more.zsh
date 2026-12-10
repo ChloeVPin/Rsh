@@ -1,0 +1,10 @@
+setopt ignorebraces
+echo {a,b}
+unsetopt ignorebraces
+echo {a,b}
+setopt magicequalsubst
+echo --opt=~/x
+setopt autopushd
+cd /tmp
+cd /
+echo ${dirstack[1]}

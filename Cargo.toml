@@ -1,0 +1,24 @@
+[package]
+name = "rsh"
+version = "0.1.0"
+edition = "2021"
+description = "rsh - a fast Rust rewrite of the Z shell core"
+license = "MIT"
+
+[[bin]]
+name = "rsh"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.bench]
+inherits = "release"
+
+[dependencies]
+libc = "0.2.191"
+regex = "1.13.2"
