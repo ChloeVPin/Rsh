@@ -132,6 +132,21 @@ errors in `$(( ... ))` expansion or in a `for (( ... ))` header are fatal
 (a bad header part is reported when that part is evaluated — a bad step
 only after the first body run).
 
+Fatal-class errors (expansion failures/nomatch, failed ID/readonly
+assignments, math errors, for-arith header errors, undefined-module
+builtins, readonly `getopts` names) set an internal error flag mirroring
+zsh's `errflag`, in every input mode: the rest of the current command list
+is skipped (interactively the REPL keeps running after the line), a fatal
+`while` condition leaves the loop with the status of the last body run —
+0 if the body never ran — while `until` yields 1 (zsh quirk), forked
+children (subshell/cmdsub/pipe) suppress their EXIT trap regardless of the
+parent's mode, and script/stdin input forces a zero final exit status to
+1. `source` and `eval` are fatal-error input units: a fatal inside one
+aborts the rest of that unit, the builtin absorbs it (`source` → 126,
+`eval` → 1) and the caller continues. The EXIT trap runs at script/stdin/
+interactive exit even after a fatal (the flag is cleared first, zexit
+semantics); only `-c` mode skips it.
+
 ### Redirections
 
 `<`, `>`, `>>`, `>|`, `<>`, `<<`, `<<-`, `<<<`, `>&`, `<&`, `&>`, `&>>`,
@@ -187,13 +202,13 @@ a read-only ID parameter fails).
 | `export`, `typeset`, `declare`, `local`, `readonly` | attributes `-a -A -i -l -u -x -r -g -p -U -F -E`; `typeset -p` prints zsh-style declarations (`typeset -i n=5`, arrays/assocs, floats, `export -i`) |
 | `unset` | `-f` for functions; `unset 'a[2]'` |
 | `set`, `shift` | `set --`, `set -A`, option letters |
-| `source`, `.` | `.` searches `$PATH` like zsh |
+| `source`, `.` | `source` searches the cwd first, then `$PATH`; `.` searches `$PATH` only (zsh); a missing file → status 127; a fatal inside the sourced file is absorbed → 126; a parse error in it → 126 |
 | `eval`, `exec`, `builtin` | |
 | `command` | executes external commands by default; `POSIX_BUILTINS` also permits builtins. `-p` uses the system default search path; `-v` and `-V` report resolution. |
 | `type`, `which`, `whence` | |
 | `alias`, `unalias` | |
 | `jobs`, `fg`, `bg`, `wait`, `disown`, `kill` | terminal-aware job control in interactive shells |
-| `trap` | `EXIT` trap (skipped on fatal errors in `-c` mode only — script/stdin input runs it and forces status 1; child-scoped in subshells/cmdsub/procsub); other signals are stored but not delivered |
+| `trap` | `EXIT` trap (skipped on fatal errors in `-c` mode and in forked children in all modes; script/stdin/interactive run it even after a fatal; a fatal inside the trap body aborts the rest of it without changing the exit status); other signals are stored but not delivered |
 | `read` | `-r -A -d -u -p -t -k -q -s`, and `name?prompt` |
 | `umask`, `setopt`, `unsetopt`, `emulate` | `emulate -L` scopes options to the function |
 | `ulimit` | `-a -H -S` and `-c -d -f -n -s -t -m -l` via getrlimit/setrlimit |

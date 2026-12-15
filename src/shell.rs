@@ -380,18 +380,25 @@ pub struct Shell {
     pub last_arg: String,
     pub exit_trap_ran: bool,
     /// Set when a fatal error (expansion failure, failed ID/readonly
-    /// assignment, math error, for-arith header error) aborts the shell.
-    /// State machine (roadmap P1.15/P1.17, verified against zsh 5.9):
-    /// - never set interactively — use `mark_fatal` (a fatal line aborts
-    ///   interactively via its Exit flow but leaves no sticky state, so
-    ///   children keep their EXIT traps and the final status is kept);
-    /// - child shells (subshell/cmdsub/pipe) skip their EXIT trap whenever
-    ///   it is set, regardless of input mode;
-    /// - the main shell skips its EXIT trap only in `-c` mode
-    ///   (`command_string_input`); script/stdin input runs the trap and
-    ///   `finish` forces exit status 1;
-    /// - interactive session end is governed by `exiting`, not this flag.
+    /// assignment, math error, for-arith header error) aborts a
+    /// non-interactive shell. The EXIT-trap suppression marker for the
+    /// paths where zsh runs the trap from inside the top-level execlist
+    /// and a pending error flag suppresses it: the `-c` mode (gated with
+    /// `command_string_input` in `run_main_exit_trap`). Forked children
+    /// suppress on `errflag` instead (all modes); script/stdin/interactive
+    /// clear the fatal state before the trap runs (zexit semantics), so
+    /// they run it even on fatal errors. Always set via `mark_fatal`.
     pub fatal_exit: bool,
+    /// zsh's error flag (roadmap P1.12-followup): set by every fatal-class
+    /// error via `mark_fatal` in every input mode. While it is set, the
+    /// rest of the current command list is skipped (`run_list` mirrors
+    /// zsh execlist's `!errflag` loop condition — interactively the REPL
+    /// keeps running after the line), a fatal `while`/`until` condition
+    /// leaves the loop with the last body status instead of aborting, and
+    /// script/stdin modes force a zero final exit status to 1. Cleared at
+    /// the start of every `run_string` (each REPL line, command string,
+    /// eval) and absorbed by `source`/`eval` input units.
+    pub errflag: bool,
     /// True when the top-level input is a `-c` command string: zsh skips the
     /// EXIT trap on fatal errors only in that mode — script-file/stdin input
     /// runs the trap anyway (roadmap P1.15, verified against zsh 5.9).
@@ -689,6 +696,7 @@ impl Shell {
             last_arg: String::new(),
             exit_trap_ran: false,
             fatal_exit: false,
+            errflag: false,
             command_string_input: false,
             exiting: false,
             id_restores: Vec::new(),
@@ -1099,23 +1107,28 @@ impl Shell {
         self.scope_id_marks.push(self.id_restores.len());
     }
 
+    /// Record a fatal-class error (expansion failure, failed ID/readonly
+    /// assignment, math error, ...): zsh's error flag is set in EVERY input
+    /// mode — the rest of the current command list is skipped everywhere
+    /// (`run_list` mirrors execlist's `!errflag` loop condition; the REPL
+    /// keeps running after the line, P1.17), a fatal `while`/`until`
+    /// condition leaves the loop with the last body status, forked children
+    /// suppress their EXIT trap, and script/stdin input forces a zero final
+    /// status to 1 — plus `fatal_exit`, the non-interactive marker for the
+    /// `-c`/finish paths. Every fatal site goes through here.
+    pub fn mark_fatal(&mut self) {
+        self.errflag = true;
+        if !self.interactive {
+            self.fatal_exit = true;
+        }
+    }
+
     /// Pop a scope, restoring any ID parameters declared local within it
     /// (roadmap P1.13): the kernel IDs go back to their pre-local values and
     /// `assign_id_param` reseeds the variables. Returns Err for a failed
     /// UID-family restore syscall — fatal, like a failed assignment (the
     /// caller converts its flow to `Flow::Exit`); USERNAME failures are
     /// reported and skipped, as everywhere else.
-    /// Record a fatal error, unless the session is interactive: interactively
-    /// a fatal aborts the current line via its Exit flow but leaves no sticky
-    /// state (children keep their EXIT traps, the final status is kept —
-    /// roadmap P1.17). Every `fatal_exit = true` site goes through here so
-    /// the interactive gate cannot be forgotten.
-    pub fn mark_fatal(&mut self) {
-        if !self.interactive {
-            self.fatal_exit = true;
-        }
-    }
-
     pub fn pop_scope(&mut self) -> Result<(), String> {
         if self
             .scopes

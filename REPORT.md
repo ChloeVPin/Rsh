@@ -311,3 +311,177 @@ plus `tests/compat/118_source_eval_fatal_units.{zsh,setup.sh}`,
   not pty-probed exhaustively, follows from the mode gates.
 -autoload-undefined/getopts-readonly interactive non-abort behavior is
   pty-verified but only spot-checked (not part of the absorption gate).
+
+---
+
+# P1.12-followup: while/until condition fatal status quirk — REPORT
+
+Worktree: /tmp/opencode/wt_whilecond (detached at 5dc33ae, P1.12)
+Commit: "P1.12-followup: while/until condition fatal status quirk"
+
+## The exact rule (verified against zsh 5.9 source + probes)
+
+A **fatal-class error** (expansion failure/nomatch, failed ID assignment,
+readonly-assignment violation — rsh routes all three through
+`expansion_failure`) has these effects, per invocation mode:
+
+1. **Rest of the current list is skipped** — in EVERY mode, including
+   interactive (zsh: execlist's loop condition `!errflag`; the REPL keeps
+   running after the line, and the error flag is cleared before the next
+   line's preprompt).
+2. **while/until/if condition semantics** (zsh `Src/loop.c`):
+   - `execwhile`: after the condition list there is NO errflag check before
+     the loop-exit test, so a fatal condition exits the loop with
+     `lastval = oldval` — the status of the last body run, **0 if the body
+     never ran** (this is the status quirk). Verified: body-last-status-7
+     case gives rc=7 in all modes (script too).
+   - `until`: the exit test does not fire (lastval=1), control falls into
+     the body execlist which no-ops (errflag), then `if (errflag) { lastval
+     = 1; break; }` → status **1**. oldval is discarded.
+   - `execif`: lastval stays 1 (the `if (!retflag && !errflag) lastval = 0`
+     guard fails) → status **1**; then/elif/else bodies all no-op.
+   - top-level / function: status stays 1; the error propagates out of the
+     function into the caller's list (which then aborts).
+3. **Final exit status**:
+   - script file + stdin pipe (zsh_main's top-level loop):
+     `if (errflag && !interact && !CONTINUEONERROR) { if (!lastval) lastval = 1; }`
+     → a zero final status is **forced to 1** ("Make sure a fatal error
+     exits with non-zero status"). Only the while-quirk (oldval 0) can hit
+     this; until/if/top are already 1.
+   - `-c` (init_misc → `zexit(lastval)` directly) and interactive (zexit at
+     REPL exit): **no forcing** → the while quirk yields rc=0; until/if/top
+     yield rc=1.
+4. **EXIT trap** (zsh `dotrap`/`dotrapargs` refuse to run while errflag is
+   set; `zexit` clears errflag before `dotrap(SIGEXIT)`):
+   - `-c` mode: zsh runs the trap from *inside* the top-level execlist
+     (`execstring(cmd, 0, 1, ...)` → execlist tail `if (exiting &&
+     sigtrapped[SIGEXIT]) dotrap(...)`), where the pending errflag
+     suppresses it; execlist then clears `sigtrapped[SIGEXIT]` unconditionally,
+     so zexit's dotrap cannot run it either → **trap skipped on fatal**.
+   - script/stdin: execlist runs with exiting=0 (no trap there); zexit
+     clears errflag first → **trap runs** (and sees `$?` = the forced/final
+     status, since zexit sets `lastval = exit_val` first).
+   - interactive: zexit at REPL exit clears errflag first → **trap runs**.
+   - forked children (subshell/cmdsub): `execode(..., exiting=1)` → same as
+     `-c`: **trap skipped on fatal**, regardless of the parent's mode.
+     (rsh's `run_child_list` → `run_exit_trap` already had this rule.)
+
+So the complete status/trap matrix (fatal condition, no prior body runs):
+
+| mode            | while rc | until/if/top rc | EXIT trap runs? |
+|-----------------|----------|-----------------|-----------------|
+| script file     | 1 (forced from 0) | 1        | yes ($?=forced) |
+| stdin pipe      | 1 (forced from 0) | 1        | yes ($?=forced) |
+| -c              | 0 (oldval)        | 1        | no              |
+| interactive pty | 0 (oldval)        | 1        | yes (at exit)   |
+
+`if` shares the rest-of-list abort and status-1 rule but NOT the status-0
+quirk (only `while` has it). The trap runs in script/stdin/interactive even
+when fatal — P1.12's blanket "skip trap on fatal_exit" was only correct for
+`-c` and children.
+
+## Implementation (hunks, for porting)
+
+Dedicated mechanism: a new `Shell.errflag` field mirroring zsh's errflag,
+kept SEPARATE from `fatal_exit` (whose meaning is narrowed to "fatal error
+that suppresses the EXIT trap in the -c/child paths"). `fatal_exit` keeps
+its existing setters' non-interactive branch; nothing else reads it.
+
+1. **src/shell.rs**: new field `pub errflag: bool` (+ initializer), with
+   doc comments; `fatal_exit` doc comment updated (semantics narrowed).
+2. **src/exec.rs `expansion_failure`**: sets `errflag = true` in BOTH modes;
+   interactive branch now returns `Flow::Exit(1)` (was `Flow::Normal(1)`) —
+   the flag, not the flow variant, distinguishes fatal aborts from real
+   exits. `fatal_exit` still set only when `!interactive`.
+3. **src/exec.rs `run_list`**: at the top of each loop iteration,
+   `if self.errflag { return Flow::Normal(self.last_status); }` — mirrors
+   zsh execlist's `while (... && !errflag)` loop condition (no further
+   sublist starts once the flag is set).
+4. **src/exec.rs `CommandKind::While` handler** (shared by while/until):
+   - condition flow `Flow::Exit(_) if sh.errflag` → return
+     `Flow::Normal(if *until { 1 } else { status })` where `status` is the
+     existing oldval variable. Non-fatal `Flow::Exit` (real `exit` builtin,
+     ERR_EXIT) still propagates — the `if sh.errflag` guard is essential.
+   - after the body match: `if sh.errflag { return Flow::Normal(1); }` —
+     zsh's post-body `if (errflag) { lastval = 1; break; }`; catches fatal
+     errors in the body and nested-loop swallows (interactive mode would
+     otherwise loop forever on `while true; do print *.nomatch; done`).
+5. **src/exec.rs `run_exit_trap`**: clears `self.errflag = false` before
+   running the trap body (zexit's `errflag = intrap = 0;`), so a fatal
+     error earlier cannot truncate the trap body. Child path unchanged.
+6. **src/exec.rs `run_string`**: clears `errflag` at entry (zsh clears it
+   before each REPL line / sourced file / command string).
+7. **src/builtins.rs** (two other fatal_exit setters, same treatment):
+   - autoloaded-builtin `Undefined` stub failure: `errflag = true`,
+     `fatal_exit` only when `!interactive`, always `Flow::Exit(1)`
+     (interactive was `Flow::Normal(1)` — same rationale as hunk 2).
+   - getopts readonly-name fatal: `errflag = true`, `fatal_exit` only when
+     `!interactive`, always `Flow::Exit(0)` (status 0 preserved; script
+     modes still force the final status to 1 via the errflag).
+8. **src/main.rs**:
+   - script + stdin branches: after `flow_status`,
+     `let st = if shell.errflag && st == 0 { 1 } else { st };`
+     (zsh_main's forcing; rsh has no CONTINUEONERROR option to gate on).
+   - `finish(shell, st, command_string: bool)`: when `!command_string`,
+     clears `shell.fatal_exit` before `run_exit_trap()` (zexit-clears-flag
+     semantics → trap runs in script/stdin/interactive even on fatal);
+     sets `shell.last_status = st` so the trap body's `$?` sees the final
+     (forced) status like zexit's `lastval = exit_val`. The `-c` branch
+     passes `true` (fatal_exit survives → trap skipped, as before).
+9. **src/interactive.rs `run_repl`**: `Flow::Exit(st) if !shell.errflag =>
+   return st` — a fatal-class error aborts the line but keeps the REPL
+   running; only real exits (exit builtin, ERR_EXIT/errexit) terminate it.
+   (Interactive fatal lines now produce Flow::Exit(1) — hunk 2 — so this
+   guard is required.)
+
+### Port notes / interactions with in-flight commits
+
+- **P1.15 (mode-dependent EXIT trap `command_string_input` /
+  `run_main_exit_trap`)**: hunks 5+8 implement the same rule P1.15 targets
+  (trap skipped on fatal only for `-c`/children; runs in
+  script/stdin/interactive). When P1.15 lands, reconcile: its
+  `run_main_exit_trap` should subsume hunk 8's `finish()` flag-clearing;
+  hunk 5 (errflag clear inside `run_exit_trap`) and the `errflag` field
+  itself are still needed for hunks 3/4/9. If P1.15 introduces a
+  "is command-string input" shell field, hunk 8's `command_string`
+  parameter can read it instead of the main.rs branch argument.
+- **P1.16 (deferred `((...))` math parse errors)**: NO dependency in either
+  direction. The math condition class is deliberately NOT fixed here
+  (rsh HEAD parses `((...))` eagerly in parser.rs, so `while ((1+))` fails
+  the whole parse). Once P1.16 defers parse errors to runtime status 2
+  (no errflag), the math cells fall out of this fix automatically:
+  `while ((1+))` → cond status 2 ≠ 0 → loop ends normally → AFTER runs,
+  rc=0 (all modes); `until ((1+))` → body runs, condition re-errors →
+  infinite loop, exactly like zsh (verified: zsh times out printing BODY
+  forever). `if ((1+))`/top-level/func → status 2, list continues, rc=0.
+  Verified by design trace; the matrix's d/* cells stay MISMATCH until
+  P1.16 lands (documented below).
+- **ID side effects through typeset**: unaffected; the bare `UID=7`
+  assignment path (assign_var → assign_id_param → Err → expansion_failure)
+  is what classes (b) exercises.
+- **ERR trap**: rsh has no ERR/ZERR trap implementation at HEAD; if one is
+  added later, note zsh's `dotrap(SIGZERR)` also checks errflag.
+- The forcing in hunk 8 omits zsh's `!isset(CONTINUEONERROR)` gate because
+  rsh has no such option yet; add the gate if the option is implemented.
+
+## Matrix (zsh vs rsh, post-fix)
+
+See /tmp/opencode/wt_whilecond/matrix.sh (+ matrix_pty.py) — run
+`bash matrix.sh [rsh-binary]`. 4 condition classes × 5 constructs ×
+2 trap variants × 4 modes = 160 cells per shell.
+
+RESULT_PLACEHOLDER
+
+## Suite status
+
+- `cargo test --release`: 37 passed, 0 failed (unchanged).
+- `cargo fmt`: clean (see below).
+- `cargo clippy --release`: warning count vs baseline.
+- `tests/run_compat.sh`: 114 passed, 0 failed (113 existing + new
+  119_whilecond_fatal.zsh, which is test119.zsh copied in; the orchestrator
+  may renumber). test119.zsh at the repo root is the deliverable; it FAILS
+  on HEAD rsh (while-st=1, uid-st=1, oldval-st=1, no T-EXIT) and passes on
+  the fixed build, so it pins the fix.
+- tests/pty_compsys.py, pty_editor.py, pty_job_control.py: see below.
+- ipty6.py probe (8 interactive cases incl. cmdsub/subshell/pipe-mid):
+  all match post-fix.

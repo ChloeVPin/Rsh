@@ -82,6 +82,17 @@ impl Shell {
 
     pub fn run_list(&mut self, list: &List) -> Flow {
         for item in list {
+            if self.errflag {
+                // zsh's execlist stops before running any further sublist
+                // once a fatal-class error has set the error flag (its loop
+                // condition checks `!errflag`); the last status is kept as
+                // the list's result. Interactively this aborts the rest of
+                // the line while the REPL continues (P1.17). Reaching here
+                // means a nested construct swallowed the fatal's Exit flow
+                // (the while/until condition quirk) — direct fatals abort
+                // via flow propagation instead.
+                return Flow::Normal(self.last_status);
+            }
             if item.background {
                 let st = self.spawn_background(&item.and_or);
                 if item.disown != 0 {
@@ -134,20 +145,26 @@ impl Shell {
         if let Some(trap) = self.traps.get(&0).cloned() {
             if !self.exit_trap_ran && !skip {
                 self.exit_trap_ran = true;
+                // zexit() does `errflag = 0` before dotrap(SIGEXIT), so a
+                // fatal error earlier in the shell must not truncate the
+                // trap body.
+                self.errflag = false;
                 self.errexit_suppress += 1;
                 self.run_list(&trap);
             }
         }
     }
 
-    /// Run the EXIT trap once, unless it already ran or a fatal error
-    /// aborted the shell (zsh skips the trap on fatal errors: expansion
-    /// failures, failed ID/readonly assignments, math errors). Used by
-    /// subshell/command-substitution children, where the fatal skip applies
-    /// regardless of the input mode; the main shell uses
-    /// `run_main_exit_trap` (mode-dependent).
+    /// Run the EXIT trap in a subshell/command-substitution child. A fatal
+    /// error inside the child suppresses the trap — zsh runs the child's
+    /// trap from the tail of the top-level execlist, where a pending errflag
+    /// suppresses dotrap, regardless of the parent's input mode (pty-
+    /// verified: an interactive parent still skips the child trap when the
+    /// fatal happened inside the child). The child's errflag only reflects
+    /// the child's own execution: `run_string` clears it at the start of
+    /// every input unit, so a fatal in an earlier REPL line cannot leak in.
     pub fn run_exit_trap(&mut self) {
-        self.run_exit_trap_skipping(self.fatal_exit);
+        self.run_exit_trap_skipping(self.errflag);
     }
 
     /// EXIT trap for the main shell at exit. In `-c` command-string mode a
@@ -947,6 +964,18 @@ impl Shell {
                     sh.errexit_suppress -= 1;
                     let cst = match c {
                         Flow::Normal(s) => s,
+                        // zsh's execwhile has no errflag check between the
+                        // condition and the loop-exit test: a fatal-class
+                        // error in the condition leaves `while` with the
+                        // status of the last body run (`oldval`, 0 if the
+                        // body never ran) instead of aborting. The errflag
+                        // stays set, so the enclosing list is still skipped.
+                        // `until` instead falls through to the (no-op) body
+                        // execlist and comes back with status 1. Real exits
+                        // (`exit`, errexit) carry no errflag and propagate.
+                        Flow::Exit(_) if sh.errflag => {
+                            return Flow::Normal(if *until { 1 } else { status });
+                        }
                         other => return other,
                     };
                     let go = if *until { cst != 0 } else { cst == 0 };
@@ -968,6 +997,13 @@ impl Shell {
                             status = 0;
                         }
                         other => return other,
+                    }
+                    if sh.errflag {
+                        // zsh's execwhile: a fatal error anywhere in the
+                        // body (including one swallowed by a nested loop)
+                        // ends the loop with status 1, and the errflag
+                        // blocks further iterations.
+                        return Flow::Normal(1);
                     }
                 }
                 Flow::Normal(status)
@@ -2734,6 +2770,10 @@ impl Shell {
     // ---------------- Entry points ----------------
 
     pub fn run_string(&mut self, src: &str) -> Flow {
+        // zsh clears the error flag before each input unit (each REPL line,
+        // command string, eval, sourced file), so a fatal error never leaks
+        // into the next unit's list-abort decisions.
+        self.errflag = false;
         match parser::parse(src) {
             Ok(list) => self.run_list(&list),
             Err(e) => {

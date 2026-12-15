@@ -173,12 +173,57 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       is set interactively). New pty gate: tests/pty_fatal.py (14 cases,
       zsh-vs-rsh, file-marker assertions); ID/forarith/while-quirk cases
       join it in their commits.
-- [ ] P1.18 Per-input-unit fatal/trap scoping: `command_string_input` and
-      `fatal_exit` are session-wide, but zsh scopes the fatal-error trap/
-      status rule per input unit — a fatal in a `source`d file under `-c`
-      runs the trap in zsh, skips it in rsh; zsh also exits 126 for fatals
-      in sourced files. Related: a fatal inside `eval` is absorbed by the
-      enclosing function in zsh but not rsh (pre-existing, all fatal paths).
+- [x] P1.18 Per-input-unit fatal/trap scoping — done. `source`/`eval` are
+      fatal-error input units: a fatal inside them aborts the rest of the
+      unit, the builtin absorbs it (source → 126, eval → 1) and the caller
+      continues in every mode. Unit-failure statuses: parse error in a
+      sourced file → 126, unopenable input → 127 (also for the main
+      script), `source /dir` → silent 0. Lookup fixed: `source` = cwd then
+      PATH, `.` = PATH only. Landed as a60bfa3 (cherry-picked from the
+      P1.18 worktree, conflicts resolved onto the fast-follow helpers).
+- [x] P1.12-followup: while/until fatal-condition status quirk (errflag) —
+      done. New `Shell.errflag` mirrors zsh's error flag: set by every
+      fatal-class error in EVERY input mode via `mark_fatal`; `run_list`
+      mirrors execlist's `!errflag` loop condition (a nested construct that
+      swallowed the fatal's Exit — the while quirk — still aborts the rest
+      of the list); a fatal `while` condition returns the last body status
+      (`oldval`, 0 if the body never ran — k12 closed), `until` returns 1;
+      forked children suppress their EXIT trap on `errflag` in all modes
+      (pty-verified); `run_exit_trap_skipping` clears errflag before the
+      trap body (zexit semantics); `run_string` clears it at the start of
+      every input unit; script/stdin `finish` forces only a ZERO final
+      status to 1 (zsh: `if (!lastval) lastval = 1`) and sets `last_status`
+      before the trap so `$?` sees the final status. Compat 121; pty_fatal
+      51 pass / 0 fail / 4 known (a4-a7 PS2 continuation).
+- [ ] P1.19 Interactive keyword-continuation prompts (PS2 stack): zsh keeps
+      prompting with context PS2s (`if> `, `then> `, `while> `, `for> `,
+      `quote> `, `cursh> `) until the construct closes; a fatal aborts the
+      whole construct. rsh continues quotes/braces with `> ` but parse-
+      errors per line on open `if`/`while`/`for` (pty_fatal a4-a7). Also:
+      EOF in an open quote BELs and re-prompts (zsh) vs rsh `unmatched '`
+      + exit 1; EOF in an open `if`/`while` offers a possibilities list.
+      Probe the zsh lexer context stack; fold PROMPT2-4 (P1.5) in.
+- [ ] P1.20 Parser/lexer gap batch (review_lexparse.md F10-F18): F10 `[[ ( …
+      ) ]]`/`! ( … )`/`|| ( … )` groupings fail (cond_rhs eats `(` with no
+      depth tracking — HIGH, silently wrong); F11 input MULTIOS groups only
+      `File` targets — `cat <<A <<B` loses the first body (HIGH, silent
+      data loss; `setopt nomultios` reproduces); F18 11 redirect forms
+      missing (`>!` misparses and CREATES A FILE NAMED `!`, `>>!`, `>>|`,
+      `>>&`, `&>|`, …); F15 `foreach i (a b); do … done` one-liner rejected;
+      F16 `$[...]` legacy arith unsupported; F17 `((` in argument position
+      (`echo ((1))` → zsh prints 1, rsh parse error); F12 backslash-at-EOF
+      literal; F13 CRLF `\r` stripped. Fix order: F10 → F11 → F14
+      (incremental-parse architecture — schedule deliberately).
+- [ ] P1.21 Review MINOR batch: `print -v` with no names panics
+      (builtins.rs:690 `&args[i..]`); `bytes_to_string` debug-build overflow
+      panic (shell.rs:1671, eager `unwrap_or` double-subtracts `good`);
+      `exit` extra args ignored + `exit foo` → rsh 1 vs zsh 0; failed `exec`
+      should skip the EXIT trap in ALL modes (zsh; probe first); `kill -Z $$`
+      SIGTERM's rsh itself; `select` never sets `$REPLY`; `printf '%*d'`
+      doubles the format; assoc-assignment values get globbed; trap ERR /
+      TRAPERR / numeric-signal unsupported (parse_signal); rsh-only `read
+      -a` (zsh 5.9 lacks it — document or gate); array subscripts 0-based-
+      with-clamping vs zsh 1-based-with-empty (see P2.12 audit).
 - [ ] P1.3 Special params: FIGNORE CDPATH MAILPATH MAILCHECK (+ mail warning
       semantics on prompt in interactive shells — probe zsh).
 - [ ] P1.4 Special params: COLUMNS LINES TTY TMPPREFIX FUNCNEST (COLUMNS/LINES

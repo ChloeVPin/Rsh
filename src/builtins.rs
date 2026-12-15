@@ -46,12 +46,12 @@ pub fn dispatch(shell: &mut Shell, name: &str, args: &[String], redirs: &[Redir]
             }
             Undefined(message) => {
                 err(&format!("{message}\n"));
-                return Some(if shell.interactive {
-                    Flow::Normal(1)
-                } else {
-                    shell.fatal_exit = true;
-                    Flow::Exit(1)
-                });
+                // Fatal-class error: the errflag aborts the rest of the line
+                // in every mode (the REPL continues, P1.17); non-interactive
+                // shells also set fatal_exit (the -c/finish trap-suppression
+                // marker, P1.15).
+                shell.mark_fatal();
+                return Some(Flow::Exit(1));
             }
         }
     }
@@ -365,7 +365,7 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
                     }
                 }
             }
-            let prev_fatal = shell.fatal_exit;
+            let prev_err = shell.errflag;
             let flow = shell.run_source(&path, &args[1..], true);
             let flow = match flow {
                 Flow::Return(st) => Flow::Normal(st),
@@ -373,8 +373,11 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
             };
             // `source` is a fatal-error input unit (zsh): a fatal inside the
             // sourced file aborts the rest of that file but the builtin
-            // absorbs it and returns 126, and the caller continues.
-            if shell.fatal_exit && !prev_fatal {
+            // absorbs it and returns 126, and the caller continues — in
+            // every mode (the errflag is the universal fatal marker;
+            // `fatal_exit` only carries the non-interactive part).
+            if shell.errflag && !prev_err {
+                shell.errflag = false;
                 shell.fatal_exit = false;
                 Flow::Normal(126)
             } else {
@@ -383,12 +386,14 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
         }
         "eval" => {
             let src = args.join(" ");
-            let prev_fatal = shell.fatal_exit;
+            let prev_err = shell.errflag;
             let flow = shell.run_string(&src);
             // `eval` is a fatal-error input unit too: the fatal aborts the
             // rest of the string, the builtin absorbs it and returns 1, and
-            // the caller (even the top-level list) continues.
-            if shell.fatal_exit && !prev_fatal {
+            // the caller (even the top-level list) continues — in every mode
+            // (errflag is the universal fatal marker).
+            if shell.errflag && !prev_err {
+                shell.errflag = false;
                 shell.fatal_exit = false;
                 Flow::Normal(1)
             } else {
@@ -3997,12 +4002,11 @@ fn builtin_getopts(shell: &mut Shell, args: &[String]) -> Flow {
     // before the bad-option/argument-expected messages.
     if shell.get_var(name).map(|v| v.readonly).unwrap_or(false) {
         shell.error(&format!("{name}: read-only variable"));
-        return if shell.interactive {
-            Flow::Normal(0)
-        } else {
-            shell.fatal_exit = true;
-            Flow::Exit(0)
-        };
+        // Fatal-class error with status 0 (zsh: print, abort the rest of
+        // the list, status 0); script/stdin modes still force a zero final
+        // status to 1 via the errflag (P1.12-followup).
+        shell.mark_fatal();
+        return Flow::Exit(0);
     }
     let silent = optstring.starts_with(':');
     let spec = optstring.trim_start_matches(':');
