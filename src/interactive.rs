@@ -4258,6 +4258,10 @@ pub fn run_repl(shell: &mut Shell) -> i32 {
             shell.history.push(line.clone());
             added_history.push(line.clone());
         }
+        // Each REPL line is its own fatal-error input unit (P1.18): stale
+        // fatal state from a previous aborted line must not leak into the
+        // next one (source/eval absorption, child-process trap skipping).
+        shell.fatal_exit = false;
         let flow = shell.run_string(&line);
         last_status = flow.status();
         if nonempty {

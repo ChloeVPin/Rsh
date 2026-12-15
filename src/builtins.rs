@@ -340,32 +340,60 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
                 return Flow::Normal(1);
             }
             let mut path = args[0].clone();
-            if name == "." && !path.contains('/') {
+            if !path.contains('/') {
+                // zsh: `source` searches the current directory first, then
+                // PATH; `.` is the POSIX dot builtin and searches PATH only
+                // (so `source .` and `. missing` fail with 127). Verified
+                // against zsh 5.9.
                 let mut found = None;
-                for d in shell.path_dirs() {
-                    let c = d.join(crate::shell::string_to_os(&path));
-                    if c.is_file() {
-                        found = Some(crate::shell::os_to_string(c.as_os_str()));
-                        break;
+                if name == "source" && std::path::Path::new(&path).is_file() {
+                    found = Some(path.clone());
+                } else {
+                    for d in shell.path_dirs() {
+                        let c = d.join(crate::shell::string_to_os(&path));
+                        if c.is_file() {
+                            found = Some(crate::shell::os_to_string(c.as_os_str()));
+                            break;
+                        }
                     }
                 }
                 match found {
                     Some(p) => path = p,
                     None => {
                         err(&format!("{}: no such file or directory\n", args[0]));
-                        return Flow::Normal(1);
+                        return Flow::Normal(127);
                     }
                 }
             }
-            let flow = shell.run_source(&path, &args[1..]);
-            match flow {
+            let prev_fatal = shell.fatal_exit;
+            let flow = shell.run_source(&path, &args[1..], true);
+            let flow = match flow {
                 Flow::Return(st) => Flow::Normal(st),
                 other => other,
+            };
+            // `source` is a fatal-error input unit (zsh): a fatal inside the
+            // sourced file aborts the rest of that file but the builtin
+            // absorbs it and returns 126, and the caller continues.
+            if shell.fatal_exit && !prev_fatal {
+                shell.fatal_exit = false;
+                Flow::Normal(126)
+            } else {
+                flow
             }
         }
         "eval" => {
             let src = args.join(" ");
-            shell.run_string(&src)
+            let prev_fatal = shell.fatal_exit;
+            let flow = shell.run_string(&src);
+            // `eval` is a fatal-error input unit too: the fatal aborts the
+            // rest of the string, the builtin absorbs it and returns 1, and
+            // the caller (even the top-level list) continues.
+            if shell.fatal_exit && !prev_fatal {
+                shell.fatal_exit = false;
+                Flow::Normal(1)
+            } else {
+                flow
+            }
         }
         "exec" => unreachable!(),
         "command" => builtin_command(shell, args),

@@ -168,7 +168,7 @@ fn real_main(args: Vec<String>) -> i32 {
         shell.arg0 = path.clone();
         shell.positional = rest;
         shell.script_name = Some(path.clone());
-        let flow = shell.run_source(&path, &shell.positional.clone());
+        let flow = shell.run_source(&path, &shell.positional.clone(), false);
         let st = flow_status(flow);
         return finish(&mut shell, st);
     }
@@ -235,22 +235,22 @@ fn source_rc_files(shell: &mut Shell, login: bool) {
         for f in [".zprofile", ".zsh_profile"] {
             let p = format!("{home}/{f}");
             if exists(&p) {
-                let _ = shell.run_source(&p, &[]);
+                let _ = shell.run_source(&p, &[], false);
             }
         }
     }
     let rshrc = format!("{home}/.rshrc");
     let zshrc = format!("{home}/.zshrc");
     if exists(&rshrc) {
-        let _ = shell.run_source(&rshrc, &[]);
+        let _ = shell.run_source(&rshrc, &[], false);
     } else if exists(&zshrc) {
-        let _ = shell.run_source(&zshrc, &[]);
+        let _ = shell.run_source(&zshrc, &[], false);
     }
     if login {
         for f in [".zlogin", ".zsh_login"] {
             let p = format!("{home}/{f}");
             if exists(&p) {
-                let _ = shell.run_source(&p, &[]);
+                let _ = shell.run_source(&p, &[], false);
             }
         }
     }

@@ -2743,12 +2743,19 @@ impl Shell {
         }
     }
 
-    pub fn run_source(&mut self, path: &str, args: &[String]) -> Flow {
+    pub fn run_source(&mut self, path: &str, args: &[String], fatal_unit: bool) -> Flow {
         let src = match std::fs::read(path) {
             Ok(bytes) => crate::shell::bytes_to_string(&bytes),
             Err(e) => {
+                if fatal_unit && std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false) {
+                    // zsh's `source` builtin silently skips directories
+                    // (reads nothing, status 0), pty/script-verified.
+                    return Flow::Normal(0);
+                }
+                // Unreadable input: zsh exits 127 ("can't open input file")
+                // for the main script and `source` returns 127.
                 self.error(&format!("{path}: {e}"));
-                return Flow::Normal(1);
+                return Flow::Normal(127);
             }
         };
         self.source_stack.push(path.to_string());
@@ -2757,7 +2764,16 @@ impl Shell {
         if !args.is_empty() {
             self.positional = args.to_vec();
         }
-        let flow = self.run_string(&src);
+        // A parse error in the file is not fatal but fails the input unit:
+        // zsh's `source` builtin returns 126 for it, while the main script
+        // path just exits 1 (verified against zsh 5.9).
+        let flow = match parser::parse(&src) {
+            Ok(list) => self.run_list(&list),
+            Err(e) => {
+                self.error(&e.msg);
+                Flow::Normal(if fatal_unit { 126 } else { 1 })
+            }
+        };
         self.positional = saved_pos;
         self.arg0 = saved_arg0;
         self.source_stack.pop();

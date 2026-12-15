@@ -193,3 +193,121 @@ bash /tmp/opencode/run_matrix.sh   # 10/10 PASS
 bash tests/run_compat.sh           # 119/119
 cargo test --release               # 37/37
 ```
+
+---
+
+# P1.18 — per-input-unit fatal/trap scoping (`source`/`eval` absorb fatals)
+
+Worktree: `/tmp/opencode/wt_p118` (from `main` @ b4eae95). Harnesses:
+`probe.sh` (13 drivers × script/-c) and `cells.sh` (31 cells × -c/script),
+both self-contained (regenerate `p118_payload/`); interactive checks via
+pty (results below).
+
+## Verified zsh 5.9 rules (probe matrix)
+
+**Absorption**: a fatal-class error (for-arith, expansion/nounset, nomatch,
+read-only variable/ID, getopts-readonly, autoload-undefined non-interactively)
+inside `source` or `eval` aborts the rest of *that input unit only*; the
+builtin returns and the caller — even the top-level list — continues:
+
+| cell | zsh behavior (all modes: script, `-c`, interactive) |
+|---|---|
+| `source f; print AFTER` (f fatal) | rest of f skipped, AFTER printed, no shell death |
+| `source` return status when unit dies | **126** |
+| `eval '…fatal…'` | rest of string skipped, `eval` returns **1**, caller continues |
+| fatal in func called from sourced file | kills rest of sourced file only; source still returns |
+| nested source (a→b→c, fatal in c) | unwinds to innermost `source` only; every level continues |
+| `eval` inside `source` / func around either | innermost unit absorbs |
+| fatal in eval'd func call | kills rest of eval string only |
+| EXIT trap after absorbed fatal | runs normally (trap state is global, not restored; last trap wins) |
+| child process (subshell/cmdsub) trap on fatal | **skipped** — in interactive sessions too (pty-verified; zsh prints no C-T/X-T) |
+| interactive REPL | each line an independent unit; `$?` = 126/1; next line unaffected; line with `fatal; print X` skips the print |
+
+**Not absorbed** (must not be):
+- `exit N` in a sourced file → exits (shell/subshell) with N.
+- **errexit**: `setopt errexit` + failing cmd → `Flow::Exit` that is NOT
+  fatal-class: caller list skipped, status passes through (not 126).
+- Parse errors in the *top-level* unit (script/`-c`): status 1, not absorbed
+  (there is nothing above).
+
+**Unit-failure statuses for non-fatal causes**:
+- Parse error in a sourced file → source returns **126** (script-mode main
+  script parse error stays 1).
+- `source missing` / unreadable (incl. permission) → **127**; main script
+  unopenable → **127** (`zsh: can't open input file`).
+- `source /dir` (slash'd directory) → silently reads nothing, status **0**.
+
+**Lookup** (discovered while matching 127s): slash-less names — `source`
+searches **cwd first, then PATH**; `.` (POSIX dot) searches **PATH only**
+(so `source .` → 127, and `. f.zsh` fails when f.zsh is only in cwd).
+Slash'd names open directly.
+
+## Design
+
+`fatal_exit` becomes the *fatal-class marker* set in **all** modes (the
+interactive branch that skipped it is gone); the flow stays `Flow::Exit`
+for list abort. Consumers were audited:
+
+- `src/exec.rs`: `expansion_failure`, `for_arith_fatal`, and the three
+  function-local ID-restore sites now set `fatal_exit = true`
+  unconditionally (interactive included).
+- `src/builtins.rs`: export/typeset/ID/getopts fatal sites likewise.
+  `autoload`-undefined and getopts-readonly keep their interactive
+  `Flow::Normal` returns (pty-verified: zsh does not abort the line
+  interactively there either).
+- `src/interactive.rs`: the REPL resets `shell.fatal_exit = false` before
+  each line — per-line unit scoping; prevents a stale flag from leaking
+  into the next line's absorption gate or child-process trap skipping.
+- `src/builtins.rs` `source`/`.`/`eval`: save/absorb/restore —
+  `if shell.fatal_exit && !prev { fatal_exit = false; Normal(126|1) }`.
+  Errexit/`exit` flows have `fatal_exit == false`, so they pass through.
+- `src/exec.rs` `run_source(path, args, fatal_unit)`: `fatal_unit=true`
+  for the builtin (parse error → 126, directory → silent 0, open error →
+  127), `false` for main script/rc files (parse error → 1, open error →
+  127).
+- Child-process EXIT-trap skipping (`run_exit_trap_skipping(fatal_exit)`)
+  needed no change: the now-unconditional flag makes interactive children
+  skip traps on fatals, matching zsh (was a divergence).
+- `finish()` / `run_main_exit_trap` (P1.15) needed no change: both already
+  gate on mode/interactive; absorbed fatals never reach them.
+
+No `command_string_input` per-unit save/restore turned out to be needed:
+since every fatal inside a unit is absorbed at the unit boundary, the
+session-wide `-c` flag only ever observes top-level fatals.
+
+## Results
+
+- `probe.sh`: **13/13 PASS**; `cells.sh`: **31/31 PASS** (each cell runs in
+  both `-c` and script mode).
+- Interactive pty (zsh vs rsh): identical — `ALIVE1 126` (source absorbs,
+  status 126), `ALIVE2 1` (eval), `ALIVE3 126` (parse err), C-T skipped in
+  child, `fatal; print ALIVE5` skips the print, trap still runs at EOF.
+- `cargo test`: 37 passed / 0 failed.
+- `bash tests/run_compat.sh`: **118 passed / 0 failed** (new
+  `118_source_eval_fatal_units.zsh` + setup).
+- `cargo fmt --check`: clean. `cargo clippy --release`: **72** warnings
+  (baseline).
+
+## Diff stat
+
+```
+ .gitignore         |  1 +
+ src/builtins.rs    | 68 ++++++++++++++++++-----------------
+ src/exec.rs        | 42 ++++++++++-----------
+ src/interactive.rs |  4 +++
+ src/main.rs        | 10 +++---   (run_source call sites, fatal_unit arg)
+```
+plus `tests/compat/118_source_eval_fatal_units.{zsh,setup.sh}`,
+`probe.sh`, `cells.sh`, this REPORT.
+
+## Notes / leftover divergences
+
+- Error-message *wording* differs (pre-existing, stderr-only): rsh prints
+  `rsh: <file>: No such file or directory (os error 2)` vs zsh
+  `zsh:source:1: no such file or directory: X`; no `file:line:` prefixes;
+  arith messages (e.g. `operand expected at `'` vs `end of string`). The
+  compat harness compares stdout+status only.
+- `zsh -f` reading a *stdin* script: treated like script mode (trap runs);
+  not pty-probed exhaustively, follows from the mode gates.
+-autoload-undefined/getopts-readonly interactive non-abort behavior is
+  pty-verified but only spot-checked (not part of the absorption gate).
