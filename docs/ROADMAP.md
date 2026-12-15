@@ -46,9 +46,12 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       rejected like zsh; compat test 110). The remaining rsh canonical names
       match zsh's keys; NOUNSET is a deliberate rsh-only extension (Decision
       log).
-- [ ] P0.2 COMPATIBILITY.md internal contradiction on history expansion
-      (Interactive section says supported; Limitations says not performed —
-      both are true for different modes; tighten wording). Docs-only.
+- [x] P0.2 COMPATIBILITY.md internal contradiction on history expansion —
+      resolved: Limitations now states the mode-accurate rule (interactive
+      input only), verified empirically: `-c`, stdin, and sourced-file input
+      all leave `!!` unexpanded identically in zsh 5.9 and rsh; the engine is
+      gated on the interactive tty path (main.rs) and covered by 8 unit tests
+      (interactive::tests::bang_* et al.).
 
 ## P1 — core language & special parameters
 

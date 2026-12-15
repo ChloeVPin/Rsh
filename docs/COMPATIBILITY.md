@@ -342,7 +342,11 @@ Other zsh option names are accepted and stored but currently have no effect
   listings from `zsh/complist` (`ZLS_COLORS`/`ZLS_COLOURS`) are also supported.
 - **`zpty`** (pseudo-terminal coprocesses); ordinary coprocesses
   (`coproc`, `>&p`, `<&p`, `print -p`, `read -p`) are supported.
-- **History expansion** (`!!`, `!$`) is not performed.
+- **History expansion** applies only to lines typed at an interactive prompt;
+  `-c` strings, script files, sourced files and stdin input are never
+  expanded — exactly as zsh 5.9 does (verified: `!!` stays unexpanded in all
+  three non-interactive input modes in both shells). The Interactive section
+  above documents the expansion set performed on interactive input.
 - **Signal traps** are delivered between commands for
   INT/TERM/HUP/QUIT/USR1/USR2/ALRM; a trap is not run while blocked inside a
   single builtin read. `EXIT` always runs.
