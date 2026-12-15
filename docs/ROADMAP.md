@@ -1,0 +1,165 @@
+# Roadmap — full zsh 5.9 port
+
+Goal: every zsh 5.9 feature ported to rsh with zsh-identical observable
+behavior. This file is the work queue and the persistent memory of the effort:
+pick the highest-priority unchecked item, probe zsh, implement, test, commit
+(this file updated in the same commit). Never regress the suite:
+`cargo test` + `bash tests/run_compat.sh` (109 cases) + pty tests.
+
+Decision rule for ambiguity: match what `/bin/zsh` 5.9 on this machine
+actually does, verified empirically. Log every judgment call in the Decision
+log at the bottom. WONTDO items get a one-line reason and stay listed.
+
+Regenerate the audit with (from repo root):
+
+```sh
+Z=/bin/zsh; R=./target/release/rsh
+$Z -fc 'print -l ${(k)builtins}'    | sort > /tmp/zb   # vs $R -fc 'print -l ${(k)builtins}'
+$Z -fc 'print -l ${(k)options}'     | sort > /tmp/zo   # vs $R likewise
+$Z -fc 'zmodload zsh/parameter; print -l ${(k)parameters}' | sort > /tmp/zp
+$Z -fc 'zmodload zsh/parameter; print -l ${(k)widgets}'   | sort > /tmp/zw
+ls /usr/lib/x86_64-linux-gnu/zsh/5.9/zsh/                # module .so list
+find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
+```
+
+## Audit snapshot (2026-12-15, Ubuntu zsh 5.9)
+
+- builtins: zsh 103, rsh 98 names differ; 23 zsh builtins absent from rsh
+  (rsh's "extras" are natively-implemented zsh modules — fine).
+- options: zsh 197, rsh 52; ~145 zsh options unimplemented (incl. aliases).
+- special parameters: zsh 191, rsh 77; ~114 absent.
+- modules: 37 shipped by zsh; rsh implements ~21 natively; 16 absent.
+- ZLE widgets: zsh $widgets has 386 keys (incl. dotted internal aliases);
+  rsh has no $widgets parameter; registry in zle_defaults.rs needs a proper
+  extraction for an exact diff (do this inside the P4 widget item).
+- completion functions: 998 in zsh fpath; rsh has native helpers + compinit
+  scanning (corpus tested area-by-area inside P4 items, not per-file).
+- history expansion: `!!` etc. behave identically in `-c` mode in both shells
+  (both: command not found). Interactive-mode parity is covered by pty tests;
+  COMPATIBILITY.md's "not performed" line refers to non-interactive and is
+  accurate — doc wording tightened in the docs item below.
+
+## P0 — divergences (fix first)
+
+- [ ] P0.1 `$options` canonical names diverge: rsh lists `HISTIGNORDUPS`,
+      zsh lists `HISTIGNOREDUPS` (rsh accepts both spellings on setopt but the
+      canonical name leaks through `$options`). Also audit all 52 rsh option
+      canonical names against zsh's list. Compat test: canonical names match.
+- [ ] P0.2 COMPATIBILITY.md internal contradiction on history expansion
+      (Interactive section says supported; Limitations says not performed —
+      both are true for different modes; tighten wording). Docs-only.
+
+## P1 — core language & special parameters
+
+- [ ] P1.1 Special params: UID EUID GID EGID USERNAME USER (probe zsh values:
+      UID is string, etc.; rsh system.rs may already do some).
+- [ ] P1.2 Special params: OPTARG OPTIND + verify `getopts` sets/updates both
+      (COMPATIBILITY claims "basic POSIX"; zsh getopts sets OPTIND/OPTARG).
+- [ ] P1.3 Special params: FIGNORE CDPATH MAILPATH MAILCHECK (+ mail warning
+      semantics on prompt in interactive shells — probe zsh).
+- [ ] P1.4 Special params: COLUMNS LINES TTY TMPPREFIX FUNCNEST (COLUMNS/LINES
+      must track terminal size interactively — probe with pty).
+- [ ] P1.5 Special params: PSVAR PROMPT2 PROMPT3 PROMPT4 PROMPT_SP (PROMPT2-4
+      feed continuation prompts; probe zsh multiline behavior).
+- [ ] P1.6 Special params: HISTCMD HISTSIZE SAVEHIST HISTFILE HISTCHARS
+      LISTMAX (history subsystem params; some may exist partially).
+- [ ] P1.7 Special params: ZSH_EVAL_CONTEXT ZSH_EXECUTION_STRING ZSH_NAME
+      ZSH_PATCHLEVEL ZSH_ARGZERO (exact zsh 5.9 values/semantics).
+- [ ] P1.8 Pseudo-parameters batch A: widgets keymaps signals (zsh/parameter).
+      Requires extracting rsh's real widget registry (see P4.1).
+- [ ] P1.9 Pseudo-parameters batch B: functions_source patchars nameddirs
+      userdirs jobdirs historywords zsh_scheduled_events dis_* arrays.
+- [ ] P1.10 Verify glob-qualifier coverage vs zsh's full qualifier set
+      (COMPATIBILITY says partial; enumerate zsh 5.9 qualifiers, diff, fill).
+- [ ] P1.11 Verify/complete option effects COMPATIBILITY lists as "no effect
+      yet" that are cheap: RCS ALIAS-FUNC-DEF? etc. (probe each).
+
+## P2 — builtins & options
+
+Missing builtins (23), grouped; one commit per group:
+- [ ] P2.1 Trivial aliases/wrappers: chdir r float integer getln pushln noglob
+      unhash limit unlimit where (probe each: zsh defines these as builtins
+      aliasing others; match exact behavior incl. `r` = `fc -l -` semantics).
+- [ ] P2.2 Shell-control: bye logout suspend ttyctl disable enable
+      (disable/enable affect command resolution — probe interaction with
+      functions/builtins/externals).
+- [ ] P2.3 echotc echoti (terminfo emit; rsh already parses infocmp).
+- [ ] P2.4 fc (history list/edit builtin — needs history store; probe -e -r
+      -I -D forms, EDITFUL vs $FCEDIT/$EDITOR).
+- [ ] P2.5 zregexparse (parse regex into $REPLY? probe exact output).
+- [ ] P2.6 zcompile (+ .zwc reading? decide scope: emit zsh-compatible .zwc
+      or document divergence; probe `zmodload`/source of .zwc in zsh).
+- [ ] P2.7 Options batch A (history): SHARE_HISTORY APPEND_HISTORY
+      INC_APPEND_HISTORY INC_APPEND_HISTORY_TIME HIST_IGNORE_ALL_DUPS
+      HIST_FIND_NO_DUPS HIST_REDUCE_BLANKS HIST_SAVE_BY_COPY
+      HIST_NO_FUNCTIONS HIST_NO_STORE HIST_EXPIRE_DUPS_FIRST
+      HIST_IGNORE_SPACE HIST_IGNORE_DUPS (exists?) — needs P1.6 params first.
+- [ ] P2.8 Options batch B (behavioral): RC_QUOTES CORRECT CORRECT_ALL
+      FLOW_CONTROL ERRRETURN CONTINUE_ON_ERROR WARN_CREATE_GLOBAL
+      BADPATTERN CASEMATCH BAREGLOBQUAL GLOB (master switch) KSHGLOB
+      AUTO_PUSHD PUSHD_IGNORE_DUPS PUSHD_MINUS MULTIFUNCDEF ALIAS_FUNC_DEF
+      + sweep remaining functional options from the audit list.
+- [ ] P2.9 Options batch C (zle/display, do with P4): LISTMAX-related
+      LIST_* AUTOLIST AUTOMENU BASH_AUTOLIST MENUCOMPLETE SINGLELINEZLE
+      ZLE HUP NOTIFY BGNICE (exists as bg_nice? canonicalize) etc.
+
+## P3 — modules (16 absent; verify-existing first)
+
+- [ ] P3.0 Audit existing modules for completeness gaps: zsh/system
+      (syspayload sysstop syscont syswakeup flock fstat sysformat?),
+      zsh/datetime (strptime builtin — zsh 5.8+), zsh/zutil (zformat?),
+      zsh/stat (full forms), zsh/mathfunc (full fn list vs zsh 5.9),
+      zsh/parameter (reswords etc.), zsh/files (movebits setuid setgid?).
+- [ ] P3.1 zsh/deltochar: delchar/delchar-region widgets + delchar builtin.
+- [ ] P3.2 zsh/computil: probe what it provides (compadd-era helpers).
+- [ ] P3.3 zsh/cap: cap builtin (-r -w -x via access(2)).
+- [ ] P3.4 zsh/langinfo: probe ($langinfo? charsetml?) then port.
+- [ ] P3.5 zsh/nearcolor: color-name -> terminfo mapping for completions.
+- [ ] P3.6 zsh/attr: probe (setattr/getattr?) then port.
+- [ ] P3.7 zsh/clone: probe purpose/API then port.
+- [ ] P3.8 zsh/newuser: probe purpose/API then port.
+- [ ] P3.9 zsh/zleparameter: probe purpose/API then port.
+- [ ] P3.10 zsh/pcre: pcre_compile pcre_match pcre_study pcre_regexec
+      pcre_version + PCRE_* params (needs a regex backend decision: regex
+      crate covers most; document backreference/lookaround divergence).
+- [ ] P3.11 zsh/termcap: legacy tgetstr layer — likely WONTDO (terminfo
+      covers it); decide with probe.
+- [ ] P3.12 zsh/curses: cr* builtins (big; needs terminal init/teardown).
+- [ ] P3.13 zsh/db: dbload builtin + $dbload array (gdbm/ndbm readers in
+      Rust — no new deps allowed per project policy? decide).
+- [ ] P3.14 zsh/zftp: zftp builtin (FTP protocol; large surface, ~40 params).
+- [ ] P3.15 zsh/example: WONTDO candidate (documentation example).
+
+## P4 — ZLE / compsys / completion
+
+- [ ] P4.1 Extract rsh's real widget registry into a testable list; diff
+      against zsh's 386 $widgets keys (strip dotted aliases first); add
+      missing widgets (region ops, rectangle ops, search/history variants,
+      case-convert, digit-argument family, ...).
+- [ ] P4.2 $widgets/$keymaps parameters (feeds P1.8).
+- [ ] P4.3 compsys: _arguments flag sweep vs zsh 5.9 (-A -G -J -K -S -s -w
+      -C -D -F -k -1 -2 ...), matcher-list full semantics, compstate fields.
+- [ ] P4.4 complist: colors (ZLS_COLORS), headers, completion highlighting.
+- [ ] P4.5 compctl full legacy semantics (rsh has a foundation).
+- [ ] P4.6 zle options + bindkey completeness sweep (vi-op/visual maps,
+      keymap inheritance edge cases).
+- [ ] P4.7 Completion corpus smoke tests: run rsh's compinit against a subset
+      of zsh's 998 fpath functions; triage crashes/wrong-results vs zsh.
+
+## P5 — cosmetic & docs
+
+- [ ] P5.1 Error-message format decision + alignment pass. Current:
+      `rsh: ...` vs zsh `zsh:script:line: ...`. Decide policy (keep rsh
+      prefix, match structure?) and apply consistently.
+- [ ] P5.2 README benchmark table refresh on Linux (current numbers are
+      macOS M2; this box: 1.69x total per rbench).
+
+## WONTDO log
+
+- (none yet)
+
+## Decision log
+
+- 2026-12-15: terminfo hex numerics decoded to decimal (commit 7a44649).
+- 2026-12-15: rsh-only NOUNSET option kept (zsh has no such option; it's a
+  harmless extension) — revisit if $options parity is required verbatim.
