@@ -2116,7 +2116,7 @@ impl Shell {
                 // chmod rather than failing.
                 let mut argv = vec!["chmod".to_string()];
                 argv.extend(args.iter().cloned());
-                return self.run_external(&argv, &[]).status();
+                return self.run_external(&argv, &[], Vec::new()).status();
             }
         };
         let mut st = 0;

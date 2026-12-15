@@ -55,8 +55,34 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
 
 ## P1 — core language & special parameters
 
-- [ ] P1.1 Special params: UID EUID GID EGID USERNAME USER (probe zsh values:
-      UID is string, etc.; rsh system.rs may already do some).
+- [x] P1.1 Special params: UID EUID GID EGID USERNAME PPID (+ USER verified
+      as pure env passthrough in both shells — no action) — done.
+      Verified zsh semantics empirically (zshparam + probes): values from
+      getuid/geteuid/getgid/getegid/getpwuid/getppid, overriding inherited
+      environment; PPID read-only; assignment goes through arithmetic
+      evaluation (`UID=i` uses $i, `0x10`→16, `010`→10 decimal, unknown
+      names→0); UID/EUID/GID/EGID map to setuid/seteuid/setgid/setegid and
+      re-read all five params on success (setuid also moves EUID; USERNAME
+      follows UID). Failures: errno message with first letter lowercased
+      ("failed to change user ID: operation not permitted"); UID family is
+      FATAL — rest of the command list skipped, status 1, EXIT trap skipped
+      (same family as readonly/expansion fatals); USERNAME never aborts and
+      an unknown name is silently ignored (setgid-then-setuid with
+      short-circuit, status 0). Prefix form `UID=x cmd`: in-process commands
+      apply in the parent and restore afterwards (restore failure fatal for
+      the UID family; USERNAME restore reports only), external commands defer
+      to the forked child (failure skips the command, child exits 1, parent
+      untouched); prefix assignments export the param to the child env.
+      Subshell aborts stay in the subshell (status 1). Compat test 111.
+- [ ] P1.12 EXIT trap must not run on fatal errors: zsh skips it for nomatch
+      and failed ID assignments (verified: `trap "echo T" EXIT; print
+      *.zzz` prints nothing in zsh, T in rsh). Find rsh's fatal-error family
+      (expansion_failure et al.) and suppress the trap the way zsh does.
+- [ ] P1.13 ID side effects through declaration builtins: `typeset UID=7`,
+      `local UID=7`, `readonly UID=7` (with-value forms) bypass assign_var
+      (builtin_typeset uses declare_local/set_var_full). zsh triggers the
+      setuid/setgid side effects there (verified). Hook the typeset path or
+      route typed value assignment through assign_var.
 - [ ] P1.2 Special params: OPTARG OPTIND + verify `getopts` sets/updates both
       (COMPATIBILITY claims "basic POSIX"; zsh getopts sets OPTIND/OPTARG).
 - [ ] P1.3 Special params: FIGNORE CDPATH MAILPATH MAILCHECK (+ mail warning
@@ -167,3 +193,9 @@ Missing builtins (23), grouped; one commit per group:
 - 2026-12-15: terminfo hex numerics decoded to decimal (commit 7a44649).
 - 2026-12-15: rsh-only NOUNSET option kept (zsh has no such option; it's a
   harmless extension) — revisit if $options parity is required verbatim.
+- 2026-12-15: P1.1 — arith-eval errors on ID assignment propagate as fatal
+  (`UID='1+'` aborts like zsh's "bad math expression"). `UID+=1` keeps the
+  ordinary integer-append path without syscalls (edge; revisit if ever hit).
+  Prefix ID assignment on a compsys-helper command drops the syscalls
+  (completion-internal, theoretical). typeset/local-with-value deferred to
+  P1.13 to keep P1.1 shippable.

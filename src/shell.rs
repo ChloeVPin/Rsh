@@ -269,6 +269,72 @@ pub(crate) fn default_keymap_primary() -> BTreeMap<KeymapRef, String> {
     m
 }
 
+/// zsh special parameters whose assignment has side effects on the process's
+/// real/effective user and group IDs (zshparam: UID, EUID, GID, EGID,
+/// USERNAME). See `Shell::assign_id_param`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdParam {
+    Uid,
+    Euid,
+    Gid,
+    Egid,
+    Username,
+}
+
+impl IdParam {
+    pub fn from_name(name: &str) -> Option<IdParam> {
+        Some(match name {
+            "UID" => IdParam::Uid,
+            "EUID" => IdParam::Euid,
+            "GID" => IdParam::Gid,
+            "EGID" => IdParam::Egid,
+            "USERNAME" => IdParam::Username,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            IdParam::Uid => "UID",
+            IdParam::Euid => "EUID",
+            IdParam::Gid => "GID",
+            IdParam::Egid => "EGID",
+            IdParam::Username => "USERNAME",
+        }
+    }
+
+    fn what(self) -> &'static str {
+        match self {
+            IdParam::Uid => "user ID",
+            IdParam::Euid => "effective user ID",
+            IdParam::Gid => "group ID",
+            IdParam::Egid => "effective group ID",
+            IdParam::Username => "user ID",
+        }
+    }
+}
+
+/// Kernel ID state before a batch of ID assignments, so the prefix form
+/// (`UID=7 cmd`) can put everything back afterwards.
+#[derive(Debug, Clone, Copy)]
+pub struct IdSnapshot {
+    pub uid: u32,
+    pub euid: u32,
+    pub gid: u32,
+    pub egid: u32,
+}
+
+/// A deferred ID assignment from the prefix form: the parameter value is
+/// already stored, but the setuid()/setgid() syscall is applied in the
+/// parent for in-process commands, or in the forked child for external
+/// ones (where a failure skips the command and exits with status 1).
+#[derive(Debug, Clone)]
+pub struct PendingId {
+    pub kind: IdParam,
+    pub value: String,
+    pub old_var: Option<Var>,
+}
+
 pub struct Shell {
     pub global: HashMap<String, Var>,
     /// One map per active function call (dynamic scoping).
@@ -318,6 +384,12 @@ pub struct Shell {
     pub last_cmdsub_status: Option<i32>,
     /// fds backing process substitutions, closed after the command runs.
     pub pending_fds: Vec<i32>,
+    /// Deferred prefix-form ID assignments (`UID=7 cmd`), applied in the
+    /// parent or the forked child depending on how the command runs.
+    pub pending_ids: Vec<PendingId>,
+    /// Kernel IDs + applied kinds recorded before a parent-side ID batch,
+    /// consumed by `restore_id_params`.
+    pub ids_restore_point: Option<(IdSnapshot, Vec<IdParam>)>,
     /// Saved options for `setopt localoptions` / `emulate -L`, one slot per scope.
     pub local_options: Vec<Option<Options>>,
     /// Compiled regular expressions for `[[ =~ ]]`.
@@ -589,6 +661,8 @@ impl Shell {
             child_depth: 0,
             last_cmdsub_status: None,
             pending_fds: Vec::new(),
+            pending_ids: Vec::new(),
+            ids_restore_point: None,
             local_options: Vec::new(),
             regex_cache: HashMap::new(),
             autoloads: std::collections::HashSet::new(),
@@ -635,6 +709,10 @@ impl Shell {
             var.exported = true;
             sh.global.insert(os_to_string(&k), var);
         }
+        // ID special parameters are derived from the kernel and user database
+        // after the environment import, overriding inherited values (zsh
+        // behavior): UID/EUID/GID/EGID/USERNAME plus read-only PPID.
+        sh.seed_id_params();
         if !sh.global.contains_key("PATH") {
             sh.global.insert(
                 "PATH".into(),
@@ -1009,6 +1087,173 @@ impl Shell {
     }
 
     // ---- Options ----
+
+    // ---------------- ID special parameters (UID/EUID/GID/EGID/USERNAME) ----
+
+    fn id_snapshot(&self) -> IdSnapshot {
+        IdSnapshot {
+            uid: unsafe { libc::getuid() },
+            euid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getgid() },
+            egid: unsafe { libc::getegid() },
+        }
+    }
+
+    /// Seed UID/EUID/GID/EGID/USERNAME from the kernel and user database and
+    /// PPID from the parent process. zsh derives all of them at startup and
+    /// overrides inherited environment values; PPID is read-only.
+    pub fn seed_id_params(&mut self) {
+        self.reseed_id_params();
+        let ppid = unsafe { libc::getppid() };
+        let mut v = Var::scalar(ppid.to_string());
+        v.integer = true;
+        v.readonly = true;
+        self.global.insert("PPID".into(), v);
+    }
+
+    /// Re-read the kernel IDs and the passwd username into the five special
+    /// parameters, preserving their attributes. Called at startup and after
+    /// every successful ID change so side effects are reflected (setuid()
+    /// also changes EUID; USERNAME follows UID).
+    pub fn reseed_id_params(&mut self) {
+        let ids = [
+            ("UID", unsafe { libc::getuid() }),
+            ("EUID", unsafe { libc::geteuid() }),
+            ("GID", unsafe { libc::getgid() }),
+            ("EGID", unsafe { libc::getegid() }),
+        ];
+        for (name, id) in ids {
+            let mut v = self.get_var(name).cloned().unwrap_or_default();
+            v.value = VarValue::Scalar(id.to_string());
+            v.integer = true;
+            self.set_var_full(name, v);
+        }
+        let uid = unsafe { libc::getuid() };
+        let pw = unsafe { libc::getpwuid(uid) };
+        let username = if pw.is_null() {
+            String::new()
+        } else {
+            unsafe { std::ffi::CStr::from_ptr((*pw).pw_name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let mut v = self.get_var("USERNAME").cloned().unwrap_or_default();
+        v.value = VarValue::Scalar(username);
+        self.set_var_full("USERNAME", v);
+    }
+
+    /// Apply one ID assignment. The value goes through arithmetic evaluation
+    /// (`UID=i` uses $i, `UID=0x10` is 16, leading zeros are decimal, unknown
+    /// names evaluate to 0), exactly as zsh evaluates integer parameters.
+    ///
+    /// On syscall failure the parameters are left untouched and Err carries
+    /// the message: for UID/EUID/GID/EGID zsh treats this as fatal (the rest
+    /// of the command list is skipped, status 1); for USERNAME it only prints
+    /// and continues with status 0. An unknown username is silently ignored.
+    pub fn assign_id_param(&mut self, kind: IdParam, raw: &str) -> Result<(), String> {
+        if kind == IdParam::Username {
+            return self.assign_username(raw);
+        }
+        let value = crate::arith::eval_str(self, raw)?;
+        let rc = match kind {
+            IdParam::Uid => unsafe { libc::setuid(value as libc::uid_t) },
+            IdParam::Euid => unsafe { libc::seteuid(value as libc::uid_t) },
+            IdParam::Gid => unsafe { libc::setgid(value as libc::gid_t) },
+            _ => unsafe { libc::setegid(value as libc::gid_t) },
+        };
+        if rc != 0 {
+            return Err(format!(
+                "failed to change {}: {}",
+                kind.what(),
+                last_errno_text()
+            ));
+        }
+        self.reseed_id_params();
+        Ok(())
+    }
+
+    fn assign_username(&mut self, name: &str) -> Result<(), String> {
+        let Ok(cname) = std::ffi::CString::new(name) else {
+            return Ok(());
+        };
+        let pw = unsafe { libc::getpwnam(cname.as_ptr()) };
+        if pw.is_null() {
+            // Unknown name: zsh ignores the assignment silently.
+            return Ok(());
+        }
+        let (uid, gid) = unsafe { ((*pw).pw_uid, (*pw).pw_gid) };
+        if unsafe { libc::setgid(gid) } != 0 {
+            return Err(format!("failed to change group ID: {}", last_errno_text()));
+        }
+        if unsafe { libc::setuid(uid) } != 0 {
+            return Err(format!("failed to change user ID: {}", last_errno_text()));
+        }
+        self.reseed_id_params();
+        Ok(())
+    }
+
+    /// Apply deferred prefix-form ID assignments in the current process.
+    /// Records a restore point first; on failure every parameter of the batch
+    /// is rolled back to its old value and Err is returned.
+    pub fn apply_pending_ids(&mut self, pending: Vec<PendingId>) -> Result<(), String> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        self.ids_restore_point =
+            Some((self.id_snapshot(), pending.iter().map(|p| p.kind).collect()));
+        for p in &pending {
+            if let Err(e) = self.assign_id_param(p.kind, &p.value) {
+                for q in &pending {
+                    match &q.old_var {
+                        Some(v) => self.set_var_full(q.kind.name(), v.clone()),
+                        None => self.unset_var_force(q.kind.name()),
+                    }
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore the kernel IDs after an in-process prefix-form batch. UID-family
+    /// failures are fatal (Err); USERNAME failures are printed and skipped
+    /// with zsh's short-circuit (a failed setgid() restore skips setuid()).
+    pub fn restore_id_params(&mut self) -> Result<(), String> {
+        let (snap, kinds) = match self.ids_restore_point.take() {
+            Some(x) => x,
+            None => return Ok(()),
+        };
+        let mut reported: Option<String> = None;
+        for kind in kinds.iter().rev() {
+            let rc = match kind {
+                IdParam::Uid => unsafe { libc::setuid(snap.uid) },
+                IdParam::Euid => unsafe { libc::seteuid(snap.euid) },
+                IdParam::Gid => unsafe { libc::setgid(snap.gid) },
+                IdParam::Egid => unsafe { libc::setegid(snap.egid) },
+                IdParam::Username => {
+                    // Restore both IDs; report but never fail.
+                    if unsafe { libc::setgid(snap.gid) } != 0 {
+                        eprintln!("rsh: failed to change group ID: {}", last_errno_text());
+                    } else if unsafe { libc::setuid(snap.uid) } != 0 {
+                        eprintln!("rsh: failed to change user ID: {}", last_errno_text());
+                    }
+                    continue;
+                }
+            };
+            if rc != 0 {
+                reported = Some(format!(
+                    "failed to change {}: {}",
+                    kind.what(),
+                    last_errno_text()
+                ));
+                break;
+            }
+        }
+        match reported {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
 
     /// Normalize an option name: uppercase, strip underscores.
     fn canon_option(name: &str) -> String {
@@ -1449,6 +1694,26 @@ pub fn collate(a: &str, b: &str) -> std::cmp::Ordering {
         }
         _ => a.cmp(b),
     }
+}
+
+/// strerror() for the calling thread's last errno, as zsh words its
+/// "failed to change ..." messages: no "(os error N)" suffix and the first
+/// letter lowercased ("operation not permitted", "invalid argument").
+fn last_errno_text() -> String {
+    let err = std::io::Error::last_os_error();
+    let mut text = match err.raw_os_error() {
+        Some(code) => unsafe { std::ffi::CStr::from_ptr(libc::strerror(code)) }
+            .to_string_lossy()
+            .into_owned(),
+        None => err.to_string(),
+    };
+    if let Some(first) = text.get(0..1) {
+        let lowered = first.to_ascii_lowercase();
+        if lowered != *first {
+            text.replace_range(0..1, &lowered);
+        }
+    }
+    text
 }
 
 pub fn is_executable(path: &std::path::Path) -> bool {

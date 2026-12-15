@@ -1214,13 +1214,45 @@ impl Shell {
             }
         };
         let flow = self.run_named_command(&argv, &sc.redirs);
+        // Restore deferred ID syscalls first: a failed restore is fatal for
+        // the UID family and overrides the command's flow (zsh skips the rest
+        // of the list), while USERNAME failures only print.
+        let id_err = self.restore_id_params();
         self.restore_temp_assignments(saved);
         self.close_pending_fds();
+        if let Err(e) = id_err {
+            return self.expansion_failure(e);
+        }
         flow
+    }
+
+    /// Whether `name` will be executed by forking. Mirrors the dispatch order
+    /// of `run_named_command`; used to decide where deferred ID assignments
+    /// are applied. The compsys-helper early return is not mirrored: a
+    /// prefix ID assignment during completion is dropped, which is close
+    /// enough to zsh for completion-internal commands.
+    fn command_forks(&self, name: &str) -> bool {
+        !(builtins::is_builtin(self, name)
+            || self.functions.contains_key(name)
+            || self.autoloads.contains(name)
+            || (self.options.auto_cd && std::path::Path::new(name).is_dir()))
     }
 
     fn run_named_command(&mut self, argv: &[String], redirs: &[Redir]) -> Flow {
         let name = argv[0].clone();
+        // Deferred ID assignments (prefix form `UID=7 cmd`): in-process
+        // commands apply the syscalls here; external commands hand them to
+        // the forked child, where a failure skips the command (exit status
+        // 1) and leaves the parent's IDs untouched.
+        let pending = std::mem::take(&mut self.pending_ids);
+        let mut child_pending: Vec<crate::shell::PendingId> = Vec::new();
+        if !pending.is_empty() {
+            if self.command_forks(&name) {
+                child_pending = pending;
+            } else if let Err(e) = self.apply_pending_ids(pending) {
+                return self.expansion_failure(e);
+            }
+        }
         if self.comp_active {
             if let Some(flow) = self.run_compsys_helper(&name, &argv[1..]) {
                 return flow;
@@ -1251,7 +1283,7 @@ impl Shell {
             };
             return Flow::Normal(st);
         }
-        self.run_external(argv, redirs)
+        self.run_external(argv, redirs, child_pending)
     }
 
     pub fn call_function(&mut self, name: &str, args: &[String], redirs: &[Redir]) -> Flow {
@@ -1341,6 +1373,21 @@ impl Shell {
         value: VarValue,
         append: bool,
     ) -> Result<(), String> {
+        // UID/EUID/GID/EGID/USERNAME carry setuid()/setgid() side effects.
+        // Plain assignments only; `UID+=1` keeps the ordinary integer path.
+        if !append {
+            if let Some(kind) = crate::shell::IdParam::from_name(name) {
+                let raw = value.as_scalar();
+                if kind == crate::shell::IdParam::Username {
+                    // USERNAME failures are reported but not fatal (zsh).
+                    if let Err(e) = self.assign_id_param(kind, &raw) {
+                        self.error(&e);
+                    }
+                    return Ok(());
+                }
+                return self.assign_id_param(kind, &raw);
+            }
+        }
         if let Some((base, sub)) = split_name_subscript(name) {
             self.load_autoloaded_parameter(base)?;
             if self.get_var(base).map(|v| v.readonly).unwrap_or(false) {
@@ -1593,6 +1640,30 @@ impl Shell {
                     self.restore_temp_assignments(saved);
                     return Err(e);
                 }
+            } else if let Some(kind) = crate::shell::IdParam::from_name(base) {
+                // Defer the syscall: run_named_command applies it in the
+                // parent for in-process commands, run_external in the child.
+                // The parameter value is stored now (already evaluated) so
+                // the child environment and ${...} see it before the fork.
+                let raw = val.as_scalar();
+                let stored = if kind == crate::shell::IdParam::Username {
+                    raw.clone()
+                } else {
+                    match crate::arith::eval_str(self, &raw) {
+                        Ok(n) => n.to_string(),
+                        Err(e) => {
+                            self.restore_temp_assignments(saved);
+                            return Err(e);
+                        }
+                    }
+                };
+                self.set_var(name, VarValue::Scalar(stored));
+                let old_var = saved.last().and_then(|(_, v)| v.clone());
+                self.pending_ids.push(crate::shell::PendingId {
+                    kind,
+                    value: raw,
+                    old_var,
+                });
             } else {
                 self.set_var(name, val.clone());
             }
@@ -1604,6 +1675,7 @@ impl Shell {
     }
 
     fn restore_temp_assignments(&mut self, saved: Vec<(String, Option<Var>)>) {
+        self.pending_ids.clear();
         for (name, old) in saved.into_iter().rev() {
             match old {
                 Some(v) => self.set_var_full(&name, v),
@@ -1726,8 +1798,27 @@ impl Shell {
         }
     }
 
-    pub fn run_external(&mut self, argv: &[String], redirs: &[Redir]) -> Flow {
-        self.run_external_with_path(argv, redirs, false)
+    pub fn run_external(
+        &mut self,
+        argv: &[String],
+        redirs: &[Redir],
+        pending_ids: Vec<crate::shell::PendingId>,
+    ) -> Flow {
+        self.run_external_with_path(argv, redirs, false, pending_ids)
+    }
+
+    /// Apply deferred ID assignments inside a forked child: a failure is
+    /// fatal for the command — zsh prints the error, does not run it, and
+    /// the child exits with status 1.
+    fn apply_child_ids(&mut self, pending: &[crate::shell::PendingId]) {
+        if pending.is_empty() {
+            return;
+        }
+        let owned: Vec<crate::shell::PendingId> = pending.to_vec();
+        if let Err(e) = self.apply_pending_ids(owned) {
+            eprintln!("rsh: {e}");
+            unsafe { libc::_exit(1) };
+        }
     }
 
     fn run_external_with_path(
@@ -1735,6 +1826,7 @@ impl Shell {
         argv: &[String],
         redirs: &[Redir],
         default_path: bool,
+        pending_ids: Vec<crate::shell::PendingId>,
     ) -> Flow {
         let name = &argv[0];
         let path = if default_path && !name.contains('/') {
@@ -1760,6 +1852,7 @@ impl Shell {
         let path_str = crate::shell::os_to_string(path.as_os_str());
         if self.child_depth > 0 {
             proc::apply_redirs_child(&plan);
+            self.apply_child_ids(&pending_ids);
             proc::execve(&path_str, argv, &env);
         }
         match proc::fork() {
@@ -1772,6 +1865,7 @@ impl Shell {
                 self.job_control = false;
                 proc::reset_child_signals();
                 proc::apply_redirs_child(&plan);
+                self.apply_child_ids(&pending_ids);
                 proc::execve(&path_str, argv, &env);
             }
             Ok(pid) => {
@@ -2578,7 +2672,7 @@ impl Shell {
                 return flow;
             }
         }
-        self.run_external_with_path(argv, &[], default_path)
+        self.run_external_with_path(argv, &[], default_path, Vec::new())
     }
 }
 

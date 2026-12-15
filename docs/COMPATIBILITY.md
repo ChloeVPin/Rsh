@@ -149,6 +149,21 @@ assigns it to `name` (also `{name}<file`, `{name}>&1`).
 `$jobstates`, `$jobtexts`, `$modules` (subscriptable, with `(k)`/`(v)`, and
 `(kv)` interleaving key/value pairs).
 
+The ID special parameters `UID`, `EUID`, `GID`, `EGID`, `USERNAME` and
+read-only `PPID` are derived from the kernel and user database at startup
+(overriding inherited environment values). Assigning to `UID`/`EUID`/`GID`/
+`EGID` goes through arithmetic evaluation and calls the matching
+`setuid()`/`seteuid()`/`setgid()`/`setegid()`, re-reading all five params on
+success; failures print `failed to change <id>: <strerror>` (errno text with
+a lowercased first letter) and are fatal — the rest of the command list is
+skipped with status 1. `USERNAME=name` looks the name up with `getpwnam()`
+and applies `setgid()` then `setuid()`; an unknown name is silently ignored
+and failures never abort (status 0). The prefix form `UID=x cmd` applies the
+syscalls in the parent for in-process commands (restoring the previous IDs
+afterwards) and in the forked child for external ones, exporting the params
+to the child environment. `typeset`/`local` with an ID value is not yet
+wired to the syscalls (roadmap P1.13).
+
 ### Builtins
 
 | builtin | notes |
