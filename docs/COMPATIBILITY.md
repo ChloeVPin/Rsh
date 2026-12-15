@@ -148,8 +148,8 @@ assigns it to `name` (also `{name}<file`, `{name}>&1`).
 `$?`, `$status`, `$#`, `$@`, `$*`, `$0`-`$9` and `${10}`, `$$`, `$!`, `$-`,
 `$_`, `$argv`, `$ARGC`, `$pipestatus`, `$RANDOM`, `$SECONDS`, `$LINENO`,
 `$EPOCHSECONDS`, `$EPOCHREALTIME`, `$epochtime`, `$ZSH_SUBSHELL`, `$funcstack`,
-`$functrace`, `$funcfiletrace`, `${+name}` (is-set test; unbraced `$+name`
-pending, roadmap P1.14), `OPTIND`/`OPTARG`
+`$functrace`, `$funcfiletrace`, `${+name}` / unbraced `$+name` (is-set
+test), `OPTIND`/`OPTARG`
 (see `getopts`), and the
 `zsh/parameter`-style pseudo-parameters `$commands`, `$functions`, `$aliases`,
 `$builtins`, `$options`, `$parameters`, `$history`, `$dirstack`, `$reswords`,

@@ -1290,6 +1290,10 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
     let mut special_pairs: Option<Vec<(String, String)>> = None;
     let mut subscript_done = false;
     let mut expanded_subscript = None;
+    // True only when a subscript selecting a single element/key (not `@`/`*`)
+    // was applied; used by `${+name}` / `$+name` to decide between "is the
+    // parameter set" and "is that element set".
+    let mut specific_sub = false;
 
     // Base values.
     let mut values: Vec<String>;
@@ -1315,9 +1319,21 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
             "0" => values = vec![shell.arg0.clone()],
             "-" => values = vec![option_letters(shell)],
             "_" => values = vec![shell.last_arg.clone()],
-            n if n.chars().all(|c| c.is_ascii_digit()) => {
+            n if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
                 let idx: usize = n.parse().unwrap_or(0);
-                values = vec![shell.positional.get(idx - 1).cloned().unwrap_or_default()];
+                if idx == 0 {
+                    // `$00`, `$000`, ... denote positional parameter 0, i.e.
+                    // `$0` (zsh parses all-digit names with zstrtol).
+                    values = vec![shell.arg0.clone()];
+                } else if let Some(v) = shell.positional.get(idx - 1) {
+                    values = vec![v.clone()];
+                } else {
+                    // Unset positional: keep one empty element for value
+                    // expansion, but record it as unset so `${+N}`/`$+N` and
+                    // NOUNSET behave like zsh.
+                    values = vec![String::new()];
+                    param_unset = true;
+                }
             }
             _ => {
                 let mut assoc = false;
@@ -1607,12 +1623,13 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                         }
                     },
                 }
-                if !subscript_done {
+                if !subscript_done && !param_unset {
                     if let Some(sub) = &pe.subscript {
                         let subtext = match expanded_subscript.take() {
                             Some(key) => key,
                             None => expand_word(shell, sub, Context::NoGlob)?.join(""),
                         };
+                        specific_sub = !(subtext == "@" || subtext == "*");
                         if let Some(pairs) = &special_pairs {
                             if subtext == "@" || subtext == "*" {
                                 values = pairs.iter().map(|(_, v)| v.clone()).collect();
@@ -1679,7 +1696,17 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
     match &pe.op {
         ParamOp::None => {}
         ParamOp::IsSet => {
-            values = vec![if values.is_empty() { "0" } else { "1" }.to_string()];
+            // zsh: `${+name}` / `$+name` yield 1 when the parameter is set.
+            // With a single-element/key subscript the check is whether that
+            // element is set; with `[@]`/`[*]` (or no subscript) it is whether
+            // the parameter itself exists, so a declared-but-empty array still
+            // counts as set.
+            let is_set = if specific_sub {
+                !values.is_empty()
+            } else {
+                !param_unset
+            };
+            values = vec![if is_set { "1" } else { "0" }.to_string()];
             array_like = false;
             split_at = false;
         }
@@ -1878,6 +1905,35 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                     values = vec![chars[start.min(end)..end].iter().collect()];
                 }
             }
+        }
+    }
+
+    // `${+name}:s/x/y/` / `$+name:s/x/y/`: a trailing replacement modifier
+    // applies to the is-set 1/0 result (the primary op stays IsSet; zsh
+    // keeps `${+...}` semantics under trailing replacements).
+    if let Some(ParamOp::Replace {
+        all,
+        anchor,
+        pattern,
+        repl,
+    }) = pe.post_op.as_deref()
+    {
+        let pat = expand_pattern(shell, pattern)?;
+        let ext = shell.options.extended_glob;
+        if pat.contains("(#b)") || pat.contains("(#m)") {
+            let mut out = Vec::with_capacity(values.len());
+            for v in values {
+                out.push(replace_with_captures(
+                    shell, &v, &pat, repl, *all, ext, *anchor,
+                )?);
+            }
+            values = out;
+        } else {
+            let rep = expand_word(shell, repl, Context::NoGlob)?.join("");
+            values = values
+                .into_iter()
+                .map(|v| replace_in(&v, &pat, &rep, *all, ext, *anchor))
+                .collect();
         }
     }
 
@@ -2234,6 +2290,10 @@ fn select_subscript(
     match value.as_ref() {
         VarValue::Array(a) => select_array_subscript(shell, a, sub, var.module_parameter.is_some()),
         VarValue::Scalar(s) => {
+            if sub == "@" || sub == "*" {
+                // A scalar subscripted with [@]/[*] yields the scalar itself.
+                return Ok(vec![s.clone()]);
+            }
             let chars: Vec<char> = s.chars().collect();
             let n = chars.len() as i64;
             let to_idx = |i: i64| -> usize {

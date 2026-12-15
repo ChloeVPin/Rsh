@@ -32,6 +32,9 @@ pub enum ArithExpr {
     Num(i64),
     Float(f64),
     Var(String, Option<Box<ArithExpr>>),
+    /// `$+name` unbraced is-set test inside `((...))` / `$((...))`; yields 1
+    /// when the parameter is set, else 0.
+    IsSet(String),
     Unary(UnOp, Box<ArithExpr>),
     Binary(BinOp, Box<ArithExpr>, Box<ArithExpr>),
     Ternary(Box<ArithExpr>, Box<ArithExpr>, Box<ArithExpr>),
@@ -497,6 +500,21 @@ impl<'a> P<'a> {
         if b == b'$' {
             self.pos += 1;
             let c = self.peek();
+            if c == b'+' && (self.peek_at(1).is_ascii_alphanumeric() || self.peek_at(1) == b'_') {
+                // `$+name` unbraced is-set test (zsh expands it inside arith).
+                self.pos += 1;
+                let st = self.pos;
+                if self.peek().is_ascii_digit() {
+                    while self.peek().is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                } else {
+                    while self.peek().is_ascii_alphanumeric() || self.peek() == b'_' {
+                        self.pos += 1;
+                    }
+                }
+                return Ok(ArithExpr::IsSet(self.src[st..self.pos].to_string()));
+            }
             if c.is_ascii_digit() {
                 let st = self.pos;
                 while self.peek().is_ascii_digit() {
@@ -508,6 +526,19 @@ impl<'a> P<'a> {
                 self.pos += 1;
                 return Ok(ArithExpr::Var((c as char).to_string(), None));
             }
+            if !(c.is_ascii_alphanumeric() || c == b'_') {
+                // Bare `$` (e.g. `$+?`, `$+$`, `$+-` where the is-set test
+                // does not trigger): zsh's math lexer yields mypid for `$`
+                // and lexes the remainder separately.
+                return Ok(ArithExpr::Var("$".to_string(), None));
+            }
+        }
+        if b == b'?' || b == b'#' {
+            // Bare `?` and `#` are operands in zsh arithmetic: the last
+            // exit status and the positional count. The ternary `?` is
+            // consumed at the ternary level and never reaches here.
+            self.pos += 1;
+            return Ok(ArithExpr::Var((b as char).to_string(), None));
         }
         let start = self.pos;
         if self.peek().is_ascii_alphabetic() || self.peek() == b'_' {
@@ -762,6 +793,22 @@ fn eval_depth(shell: &mut Shell, e: &ArithExpr, depth: usize) -> Result<Num, Str
         ArithExpr::Num(n) => Ok(Num::Int(*n)),
         ArithExpr::Float(f) => Ok(Num::Float(*f)),
         ArithExpr::Var(name, sub) => read_var(shell, name, sub.as_deref(), depth),
+        ArithExpr::IsSet(name) => {
+            // Mirror the word-level `${+name}`/`$+name` semantics: an
+            // all-digit name is a positional parameter (0 is `$0`, always
+            // set); anything else is set iff the variable exists.
+            let is_set = if !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()) {
+                let idx: usize = name.parse().unwrap_or(0);
+                if idx == 0 {
+                    true
+                } else {
+                    shell.positional.get(idx - 1).is_some()
+                }
+            } else {
+                shell.get_var(name).is_some()
+            };
+            Ok(Num::Int(if is_set { 1 } else { 0 }))
+        }
         ArithExpr::Unary(op, a) => {
             let v = eval_depth(shell, a, depth)?;
             Ok(match op {

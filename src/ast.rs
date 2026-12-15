@@ -323,6 +323,11 @@ pub struct ParamExp {
     pub op: ParamOp,
     /// `${(flags)${inner}}`: the body is itself an expansion.
     pub nested: Option<Box<Word>>,
+    /// Trailing `:s/x/y/` modifier after an is-set test (`${+p:s/x/y/}`,
+    /// `$+p:s/x/y/`): applied to the 1/0 result before the history-modifier
+    /// flags, since zsh keeps the is-set semantics under trailing
+    /// replacements instead of overwriting the op.
+    pub post_op: Option<Box<ParamOp>>,
 }
 
 #[derive(Debug, Clone)]

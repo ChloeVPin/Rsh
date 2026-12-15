@@ -821,6 +821,25 @@ impl Shell {
             }
             sh.global.insert("ZSH_VERSION".into(), Var::scalar("5.9"));
         }
+        // zsh defines these unconditionally (they answer 1 to `${+name}` /
+        // `$+name` even under non-interactive `-f`); rsh mirrors the
+        // no-terminal values. COLUMNS/TTY are terminal-dependent in zsh;
+        // the interactive-width deviation is flagged in the P1.14 report.
+        if !sh.global.contains_key("histchars") {
+            sh.global.insert("histchars".into(), Var::scalar("!^#"));
+        }
+        if !sh.global.contains_key("ZSH_NAME") {
+            sh.global.insert("ZSH_NAME".into(), Var::scalar("zsh"));
+        }
+        if !sh.global.contains_key("HISTCMD") {
+            sh.global.insert("HISTCMD".into(), Var::scalar("0"));
+        }
+        if !sh.global.contains_key("COLUMNS") {
+            sh.global.insert("COLUMNS".into(), Var::scalar("0"));
+        }
+        if !sh.global.contains_key("TTY") {
+            sh.global.insert("TTY".into(), Var::scalar(""));
+        }
         sh.global
             .insert("RSH_VERSION".into(), Var::scalar(env!("CARGO_PKG_VERSION")));
         sh.global.insert("SHLVL".into(), Var::scalar("1"));

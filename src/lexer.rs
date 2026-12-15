@@ -777,6 +777,7 @@ impl<'a> Lexer<'a> {
                     subscript,
                     op: ParamOp::None,
                     nested: None,
+                    post_op: None,
                 };
                 self.scan_bare_modifiers(&mut param)?;
                 Ok(Some(WordPart::Param(param)))
@@ -796,9 +797,53 @@ impl<'a> Lexer<'a> {
                     subscript,
                     op: ParamOp::Length,
                     nested: None,
+                    post_op: None,
                 };
                 self.scan_bare_modifiers(&mut param)?;
                 Ok(Some(WordPart::Param(param)))
+            }
+            b'+' => {
+                // zsh's unbraced is-set test `$+name` (P1.14). It only kicks
+                // in when the `+` is followed by an identifier character
+                // ([A-Za-z0-9_]); otherwise `$+` is emitted literally, which
+                // mirrors zsh's paramsubst (it checks
+                // itype_end(s+1, IIDENT, 0) != s+1 before setting chkset).
+                let c = self.peek_at(2);
+                if c.is_ascii_alphanumeric() || c == b'_' {
+                    self.pos += 2;
+                    let bs = self.bytes();
+                    let name_start = self.pos;
+                    if bs[self.pos].is_ascii_digit() {
+                        // All-digit name: zsh parses it as a positional
+                        // parameter with zstrtol, consuming every digit
+                        // (`$+00` is positional 0, `$+1x` is positional 1 + "x").
+                        while self.pos < bs.len() && bs[self.pos].is_ascii_digit() {
+                            self.pos += 1;
+                        }
+                    } else {
+                        while self.pos < bs.len()
+                            && (bs[self.pos].is_ascii_alphanumeric() || bs[self.pos] == b'_')
+                        {
+                            self.pos += 1;
+                        }
+                    }
+                    let name = self.src[name_start..self.pos].to_string();
+                    let subscript = self.scan_bare_subscript()?;
+                    let mut param = ParamExp {
+                        flags: String::new(),
+                        name,
+                        subscript,
+                        op: ParamOp::IsSet,
+                        nested: None,
+                        post_op: None,
+                    };
+                    self.scan_bare_modifiers(&mut param)?;
+                    Ok(Some(WordPart::Param(param)))
+                } else {
+                    // `$+` not followed by a name: leave the `$` literal and
+                    // let the scanner treat `+...` as ordinary text.
+                    Ok(None)
+                }
             }
             _ => {
                 // $name, with zsh's inline ^ (force array) and = (split) flags.
@@ -829,6 +874,7 @@ impl<'a> Lexer<'a> {
                     subscript,
                     op: ParamOp::None,
                     nested: None,
+                    post_op: None,
                 };
                 self.scan_bare_modifiers(&mut param)?;
                 Ok(Some(WordPart::Param(param)))
@@ -878,7 +924,13 @@ impl<'a> Lexer<'a> {
         if used > 0 {
             param.flags.push_str(&flags);
             if let Some(op) = replace {
-                param.op = op;
+                if matches!(param.op, ParamOp::IsSet) {
+                    // `$+name:s/x/y/`: keep the is-set op and apply the
+                    // replacement to its 1/0 result (post_op).
+                    param.post_op = Some(Box::new(op));
+                } else {
+                    param.op = op;
+                }
             }
             self.pos += used;
         }
@@ -1291,7 +1343,13 @@ pub fn lex_heredoc_body(src: &str) -> Word {
                 flush!();
                 match lx.scan_dollar(true) {
                     Ok(Some(p)) => parts.push(p),
-                    _ => lit.push('$'),
+                    _ => {
+                        // Not an expansion (e.g. a bare `$` or `$+?`): keep
+                        // the `$` literal and advance, or we would loop here
+                        // forever (scan_dollar does not move pos on None).
+                        lit.push('$');
+                        lx.pos += 1;
+                    }
                 }
             }
             b'`' => {
@@ -1348,7 +1406,13 @@ pub fn lex_arith_text(src: &str) -> Word {
                 flush!();
                 match lx.scan_dollar(true) {
                     Ok(Some(p)) => parts.push(p),
-                    _ => lit.push('$'),
+                    _ => {
+                        // Not an expansion (e.g. a bare `$` or `$+?`): keep
+                        // the `$` literal and advance, or we would loop here
+                        // forever (scan_dollar does not move pos on None).
+                        lit.push('$');
+                        lx.pos += 1;
+                    }
                 }
             }
             b'`' => {
@@ -1444,13 +1508,83 @@ fn parse_braced_param(raw: &str) -> Result<ParamExp, String> {
     let mut nested: Option<Box<Word>> = None;
     // ${+name}
     if let Some(rest2) = rest.strip_prefix('+') {
-        let (name, subscript) = split_subscript(rest2)?;
+        // zsh: only identifier or all-digit names are valid after `${+`;
+        // `${+*}`, `${+?}`, `${+}`, `${+1x}` &co are bad substitution.
+        let b2 = rest2.as_bytes();
+        let mut ne = 0usize;
+        if b2
+            .first()
+            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        {
+            while ne < b2.len() && (b2[ne].is_ascii_alphanumeric() || b2[ne] == b'_') {
+                ne += 1;
+            }
+        } else if b2.first().is_some_and(|c| c.is_ascii_digit()) {
+            while ne < b2.len() && b2[ne].is_ascii_digit() {
+                ne += 1;
+            }
+            // A digit name must be followed by `[`, `:` or the end of the
+            // body; `${+1x}` is bad substitution (zsh).
+            if ne < b2.len() && b2[ne] != b'[' && b2[ne] != b':' {
+                return Err("bad substitution".into());
+            }
+        } else {
+            return Err("bad substitution".into());
+        }
+        let name = rest2[..ne].to_string();
+        let mut tail = &rest2[ne..];
+        // Optional subscript (same depth-aware scan as the general path).
+        let mut subscript = None;
+        if tail.starts_with('[') {
+            let mut depth = 0;
+            let mut end = None;
+            for (i, c) in tail.char_indices() {
+                match c {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let end = end.ok_or_else(|| "unmatched [ in parameter expansion".to_string())?;
+            let inner = &tail[1..end];
+            let w = lex_fragment(inner.trim()).map_err(|e| e.msg)?;
+            subscript = Some(Box::new(w));
+            tail = &tail[end + 1..];
+        }
+        // Trailing modifier chain. Strict: an unknown modifier character or
+        // a trailing ':' is zsh's "unrecognized modifier" (rc=1), unlike the
+        // lenient unbraced form which leaves them literal.
+        let mut post_op = None;
+        if !tail.is_empty() {
+            let (mod_flags, replace, used) = parse_modifier_chain(tail)?;
+            let leftover = &tail[used..];
+            if !leftover.is_empty() {
+                let ch = leftover
+                    .strip_prefix(':')
+                    .unwrap_or(leftover)
+                    .chars()
+                    .next();
+                return Err(match ch {
+                    Some(c) => format!("unrecognized modifier `{c}'"),
+                    None => "unrecognized modifier".into(),
+                });
+            }
+            flags.push_str(&mod_flags);
+            post_op = replace.map(Box::new);
+        }
         return Ok(ParamExp {
             flags,
             name,
             subscript,
             op: ParamOp::IsSet,
             nested: None,
+            post_op,
         });
     }
     // ${#name} length (but ${#} is $#).
@@ -1469,6 +1603,7 @@ fn parse_braced_param(raw: &str) -> Result<ParamExp, String> {
                 subscript: None,
                 op: ParamOp::Length,
                 nested: Some(Box::new(word)),
+                post_op: None,
             });
         }
         let (name, subscript) = split_subscript(body)?;
@@ -1478,6 +1613,7 @@ fn parse_braced_param(raw: &str) -> Result<ParamExp, String> {
             subscript,
             op: ParamOp::Length,
             nested: None,
+            post_op: None,
         });
     }
     // Leading ^ / = flags in zsh (${^array}, ${=spec}).
@@ -1559,6 +1695,7 @@ fn parse_braced_param(raw: &str) -> Result<ParamExp, String> {
             subscript,
             op: ParamOp::None,
             nested,
+            post_op: None,
         });
     }
 
@@ -1571,6 +1708,7 @@ fn parse_braced_param(raw: &str) -> Result<ParamExp, String> {
                 pattern: frag_word(stripped)?,
             },
             nested,
+            post_op: None,
         });
     }
 
@@ -1668,6 +1806,7 @@ fn parse_braced_param(raw: &str) -> Result<ParamExp, String> {
                 subscript,
                 op: replace.unwrap_or(ParamOp::None),
                 nested,
+                post_op: None,
             });
         }
         // ${x:offset} or ${x:offset:length}
@@ -1689,6 +1828,7 @@ fn parse_braced_param(raw: &str) -> Result<ParamExp, String> {
         subscript,
         op,
         nested,
+        post_op: None,
     })
 }
 

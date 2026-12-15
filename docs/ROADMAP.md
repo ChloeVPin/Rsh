@@ -116,10 +116,27 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       done; (f) readonly NAME variable: error, aborts the list, status 0
       (reported before bad-option/missing messages); readonly OPTARG/OPTIND
       are silently bypassed. Compat test 112.
-- [ ] P1.14 `$+name` unbraced is-set test: zsh expands `$+OPTARG`/`$+PATH`
-      (no braces) to 0/1; rsh leaves the word literal (verified: only
-      `${+name}` works). Fix in the expansion scanner; pin with a compat
-      test covering `$+`/`${+` for set/unset/special names.
+- [x] P1.14 `$+name` unbraced is-set test — done. `$+name` (no braces)
+      expands to 1/0 only when `+` is followed by an identifier or a greedy
+      digit run; anything else leaves `$+` literal (zsh's IIDENT rule):
+      `$+?`/`$+*`/`$+@`/`$+$`/`$+-`/`$+#`/trailing `$+` stay literal.
+      Digit names are positional params via zstrtol (`$+00`≡`$+0` always
+      set; `$+1x` is positional 1 + literal "x"; `$+1_2` stops at `_`).
+      Subscripts (`$+a[1]` element test, `$+a[@]` param test) and modifier
+      chains apply to the 1/0 result (`$+PATH:h`→`.`, `$+PATH:s/1/ONE/`→
+      `ONE`, via a new `ParamExp::post_op` that keeps IsSet under `:s`).
+      Expands in double quotes, unquoted heredocs, `$(...)`, `eval`,
+      `[[ ]]`, subscripts and arith (new `ArithExpr::IsSet`; bare
+      `$`/`?`/`#` operands and the bare-`$`→mypid fallthrough now match
+      zsh too, so `$(( $+? ))`→pid+lastval and `$(( $+* ))` errors).
+      Braced `${+name}` parity: identifier/all-digit names only
+      (`${+*}`/`${+?}`/`${+}`/`${+1x}` → bad substitution, rc=1), optional
+      `[subscript]`, strict `:modifier` chain (unknown or trailing `:` →
+      "unrecognized modifier"). Also fixed two pre-existing lexer hangs:
+      heredoc/arith text with a non-expanding `$` never advanced pos
+      (infinite loop). Added specials histchars/ZSH_NAME/HISTCMD/COLUMNS/
+      TTY (no-terminal values). Compat tests 118/119; probe matrix 10
+      files at 100% stdout+status.
 - [x] P1.15 Input-mode-dependent fatal handling — done. Fatal errors
       (nomatch, failed ID/readonly assignment, math-expansion) behave
       differently per input mode (zsh 5.9, verified): script-file/stdin
@@ -349,3 +366,15 @@ Missing builtins (23), grouped; one commit per group:
   follow-ups from the worktree report, filed under P1.18/P5.1: fatals in
   `source`d files exit 126 in zsh; a fatal inside `eval` is absorbed by
   the enclosing function in zsh but not rsh; arith error wording drift.
+- 2026-12-15: P1.14 — `$+name` is-set: flagged deviations (zsh 5.9
+  verified): `${+p:1}`-style colon-subscripts after an is-set test are
+  substrings of the 1/0 result in zsh but are rejected as unrecognized
+  modifiers in rsh (the `${+p:0:1}`→0 case stays unexplained in zsh
+  itself); bare `$00`/`$12` still consume one digit (pre-existing, out of
+  scope); `$(( $+1x ))` inherits zsh's `0x`→0 number-lexing quirk (rsh:
+  "bad hex number"); rsh parses whole files upfront, so a mid-file lex
+  error (bad substitution) drops prior stdout that line-by-line zsh would
+  have printed — compat test 119 isolates error cases via eval'd
+  subshells; `$+HISTFILE` is 1 in rsh (its history subsystem needs the
+  param) vs 0 in zsh -f; COLUMNS/TTY keep the no-terminal values even
+  interactively.
