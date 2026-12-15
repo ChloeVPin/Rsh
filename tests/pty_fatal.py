@@ -14,11 +14,12 @@ Output is normalized (ANSI/prompt/echo noise stripped, error messages
 canonicalized), the zsh side is asserted against the spec, and the rsh side
 is compared against zsh.
 
-Cases rsh is known to get wrong (mid-flight P1.13/P1.16/P1.17 work, the
-while-condition quirk) live in the KNOWN section: while SKIP_RSH_KNOWN is
-True they get zsh-only spec assertions and the rsh comparison result is
-reported as informational KNOWN-DIFF. Flip SKIP_RSH_KNOWN to False once the
-fixes land for a strict zsh-vs-rsh comparison of every case.
+Cases rsh is known to get wrong (the for-arith deferral, P1.16, and the
+while-condition status quirk) live in the KNOWN section: while
+SKIP_RSH_KNOWN is True they get zsh-only spec assertions and the rsh
+comparison result is reported as informational KNOWN-DIFF. Flip
+SKIP_RSH_KNOWN to False once those fixes land for a strict zsh-vs-rsh
+comparison of every case.
 
 Run: python3 tests/pty_fatal.py [path-to-rsh] [path-to-zsh]
 """
@@ -109,42 +110,42 @@ CASES = [
          ["FS-1"], [], 0),
 
     # -- known: same-line abort (zsh skips the rest of the line) -----------
-    Case("k1-sameline-glob", KNOWN, "P1.17",
+    Case("k1-sameline-glob", MAIN, "-",
          ["print *.zzzNo; print AF"],
          ["no matches found"], ["AF"], 1),
-    Case("k2-sameline-math", KNOWN, "P1.17",
+    Case("k2-sameline-math", MAIN, "-",
          ["print $((1+)); print AF"],
          ["bad math expression"], ["AF"], 1),
-    Case("k3-sameline-readonly", KNOWN, "P1.17",
+    Case("k3-sameline-readonly", MAIN, "-",
          ["readonly zz; zz=1; print AF"],
          ["read-only variable"], ["AF"], 1),
-    Case("k4-sameline-uid-typeset", KNOWN, "P1.13",
+    Case("k4-sameline-uid-typeset", MAIN, "-",
          ["typeset UID=7; print AF"],
          ["failed to change user ID"], ["AF"], 1),
-    # export UID=7 goes through the plain-assignment path (side effect +
-    # error already fire in rsh); only the fatal line-abort is missing.
-    Case("k5-sameline-uid-export", KNOWN, "P1.17",
+    # export UID=7 goes through the plain-assignment path; the fatal
+    # line-abort lands with the P1.13 gating (this commit).
+    Case("k5-sameline-uid-export", MAIN, "-",
          ["export UID=7; print AF"],
          ["failed to change user ID"], ["AF"], 1),
-    Case("k6-eof-after-uid", KNOWN, "P1.13",
+    Case("k6-eof-after-uid", MAIN, "-",
          ["typeset UID=7"],
          ["failed to change user ID"], [], 1),
-    Case("k7-uid-then-exit5", KNOWN, "P1.13",         # ID failure must not
+    Case("k7-uid-then-exit5", MAIN, "-",         # ID failure must not
          ["typeset UID=7", "exit 5"],                 # override exit 5
          ["failed to change user ID"], [], 5),
-    Case("k8-uid-status", KNOWN, "P1.13",
+    Case("k8-uid-status", MAIN, "-",
          ["typeset UID=7", "print ST-$?"],
          ["ST-1", "failed to change user ID"], [], 0),
-    Case("k9-local-uid-in-fn", KNOWN, "P1.13",
+    Case("k9-local-uid-in-fn", MAIN, "-",
          # zsh quirk: the fatal aborts the function AND the caller's list,
          # but the function's exit status is 0 (unlike top-level typeset).
          ["f() { local UID=7; print IN; }", "f; print AF-$?"],
          ["failed to change user ID"], ["IN", "AF-"], 0),
-    Case("k10-fn-propagation", KNOWN, "P1.17",
+    Case("k10-fn-propagation", MAIN, "-",
          # Exit propagates through the function to the caller's list.
          ["f() { print *.zzzNo; print IN; }", "f; print AF-$?"],
          ["no matches found"], ["IN", "AF-"], 1),
-    Case("k11-subshell-containment", KNOWN, "P1.17",
+    Case("k11-subshell-containment", MAIN, "-",
          ["(print *.zzzNo; print UN); print AF-$?"],
          ["AF-1"], ["UN"], 0),
     Case("k12-while-quirk", KNOWN, "while-quirk",

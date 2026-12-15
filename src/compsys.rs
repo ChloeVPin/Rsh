@@ -155,7 +155,11 @@ impl Shell {
             ),
             _ => (String::new(), "yes".to_string()),
         };
-        self.pop_scope();
+        // A compdef function may have declared an ID parameter local;
+        // report a failed restore rather than swallowing it.
+        if let Err(e) = self.pop_scope() {
+            self.error(&e);
+        }
         self.comp_active = false;
         self.matcher_override = None;
         Some((std::mem::take(&mut self.comp_candidates), insert, list_mode))

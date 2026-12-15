@@ -327,9 +327,9 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
             Flow::Normal(builtin_test(shell, &a))
         }
         "let" => Flow::Normal(builtin_let(shell, args)),
-        "export" => Flow::Normal(builtin_export(shell, args)),
+        "export" => builtin_export(shell, args),
         "typeset" | "declare" | "local" | "readonly" | "private" => {
-            Flow::Normal(builtin_typeset(shell, name, args))
+            builtin_typeset(shell, name, args)
         }
         "unset" => Flow::Normal(builtin_unset(shell, args)),
         "set" => Flow::Normal(builtin_set(shell, args)),
@@ -1392,7 +1392,7 @@ fn builtin_let(shell: &mut Shell, args: &[String]) -> i32 {
     }
 }
 
-fn builtin_export(shell: &mut Shell, args: &[String]) -> i32 {
+fn builtin_export(shell: &mut Shell, args: &[String]) -> Flow {
     if args.is_empty() || args.iter().all(|a| a == "-p") {
         let mut entries: Vec<_> = shell.global.iter().filter(|(_, v)| v.exported).collect();
         entries.sort_by_key(|(name, _)| *name);
@@ -1405,7 +1405,7 @@ fn builtin_export(shell: &mut Shell, args: &[String]) -> i32 {
                 ));
             }
         }
-        return 0;
+        return Flow::Normal(0);
     }
     for a in args {
         if a.starts_with('-') {
@@ -1416,13 +1416,20 @@ fn builtin_export(shell: &mut Shell, args: &[String]) -> i32 {
             let val = &a[eq + 1..];
             if let Err(e) = shell.assign_var(name, VarValue::Scalar(val.to_owned()), false) {
                 err(&format!("export: {e}\n"));
-                return 1;
+                // A failed assignment is fatal, like every other assignment
+                // form (roadmap P1.13): the rest of the list is skipped.
+                // The EXIT trap runs at script/stdin exit but is skipped in
+                // `-c` mode (P1.15); interactively the REPL continues (P1.17).
+                if !shell.interactive {
+                    shell.fatal_exit = true;
+                }
+                return Flow::Exit(1);
             }
             shell.export_var(name, true);
         } else {
             if let Err(message) = shell.load_autoloaded_parameter(a) {
                 err(&format!("export: {message}\n"));
-                return 1;
+                return Flow::Normal(1);
             }
             if shell.var_exists(a) {
                 shell.export_var(a, true);
@@ -1433,7 +1440,7 @@ fn builtin_export(shell: &mut Shell, args: &[String]) -> i32 {
             }
         }
     }
-    0
+    Flow::Normal(0)
 }
 
 fn print_module_declaration(name: &str, var: &Var) -> bool {
@@ -1584,7 +1591,7 @@ fn typeset_declaration(name: &str, var: &Var) -> String {
     }
 }
 
-fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
+fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> Flow {
     let mut array = false;
     let mut assoc = false;
     let mut integer = false;
@@ -1662,7 +1669,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
                 out(&format!("{}={}\n", k, v.value.as_scalar()));
             }
         }
-        return 0;
+        return Flow::Normal(0);
     }
     for spec in names {
         let (name, value) = match spec.find('=') {
@@ -1690,7 +1697,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
             if value.is_some() || export {
                 if let Err(message) = shell.load_autoloaded_parameter(base) {
                     err(&format!("{cmd}: {message}\n"));
-                    return 1;
+                    return Flow::Normal(1);
                 }
             } else {
                 if array
@@ -1706,7 +1713,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
                     err(&format!(
                         "{cmd}: {base}: can't change type of autoloaded parameter\n"
                     ));
-                    return 1;
+                    return Flow::Normal(1);
                 }
                 out(&format!("{name}\n"));
                 continue;
@@ -1719,18 +1726,71 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
                     .is_some_and(|v| v.module_parameter.is_some())
             {
                 err(&format!("{cmd}: {base}: read-only variable\n"));
-                return 1;
+                return Flow::Normal(1);
             }
         }
         let parameter = shell.get_var(&name).and_then(|v| v.module_parameter);
         if use_local {
+            // ID parameters (UID & co.) declared local run the same
+            // setuid()/setgid() side effects as a bare assignment; the old
+            // value is remembered so `pop_scope` can undo them (P1.13).
+            let id_kind = crate::shell::IdParam::from_name(&name);
+            let had_value = value.is_some();
+            let old_id_value = id_kind
+                .is_some()
+                .then(|| shell.get_var(&name).map(|v| v.value.as_scalar()))
+                .flatten();
             let mut v = shell
                 .get_var(&name)
                 .filter(|v| v.module_parameter.is_none())
                 .cloned()
                 .unwrap_or_default();
             if let Some(val) = value {
-                v.value = parse_typed_value(shell, &val, array, assoc);
+                match id_kind {
+                    Some(kind) => {
+                        // Read-only is checked before the ID side effect
+                        // here too. A failed function-local ID assignment
+                        // aborts the body and the function returns status 0
+                        // (zsh quirk; the top-level/global form exits 1).
+                        // The script-vs-`-c` status difference lives in
+                        // `finish`: script/stdin input exits 1 when a fatal
+                        // error aborted the shell (P1.15/P1.13).
+                        if !remove_readonly
+                            && shell.get_var(&name).map(|v| v.readonly).unwrap_or(false)
+                        {
+                            shell.error(&format!("{name}: read-only variable"));
+                            if !shell.interactive {
+                                shell.fatal_exit = true;
+                            }
+                            return Flow::Exit(0);
+                        }
+                        match shell.assign_id_param(kind, &val) {
+                            Ok(()) => {
+                                if let Some(nv) = shell.get_var(&name) {
+                                    v.value = nv.value.clone();
+                                }
+                            }
+                            Err(e) => {
+                                shell.error(&e);
+                                if kind == crate::shell::IdParam::Username {
+                                    // Report but not fatal: keep the old value.
+                                    continue;
+                                }
+                                // zsh quirk: a failed function-local ID
+                                // assignment aborts the body and the function
+                                // returns status 0, while the top-level/
+                                // global form exits 1.
+                                if !shell.interactive {
+                                    shell.fatal_exit = true;
+                                }
+                                return Flow::Exit(0);
+                            }
+                        }
+                    }
+                    None => {
+                        v.value = parse_typed_value(shell, &val, array, assoc);
+                    }
+                }
             }
             v.integer |= integer;
             v.lower |= lower;
@@ -1743,6 +1803,11 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
             }
             v.private = private_decl;
             shell.declare_local(&name, v);
+            if let Some(kind) = id_kind {
+                if had_value {
+                    shell.push_id_restore(kind, old_id_value);
+                }
+            }
             continue;
         }
         if let Some(parameter) = parameter {
@@ -1759,7 +1824,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
                     "read-only variable"
                 };
                 err(&format!("{cmd}: {name}: {message}\n"));
-                return 1;
+                return Flow::Normal(1);
             }
             if export {
                 shell.export_var(&name, true);
@@ -1790,6 +1855,18 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
             continue;
         }
         let mut v = shell.get_var(&name).cloned().unwrap_or_default();
+        // zsh checks read-only before applying the value (roadmap P1.13);
+        // `+r` lifts the flag first (full flag removal is P2.11).
+        if value.is_some()
+            && !remove_readonly
+            && shell.get_var(&name).map(|v| v.readonly).unwrap_or(false)
+        {
+            shell.error(&format!("{name}: read-only variable"));
+            if !shell.interactive {
+                shell.fatal_exit = true;
+            }
+            return Flow::Exit(1);
+        }
         if array && !matches!(v.value, VarValue::Array(_)) {
             v.value = VarValue::Array(Vec::new());
         }
@@ -1797,7 +1874,35 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
             v.value = VarValue::Assoc(Vec::new());
         }
         if let Some(val) = value {
-            v.value = parse_typed_value(shell, &val, array, assoc);
+            // ID parameters assigned through the global form run the same
+            // setuid()/setgid() side effects as a bare assignment (P1.13).
+            match crate::shell::IdParam::from_name(&name) {
+                Some(kind) => match shell.assign_id_param(kind, &val) {
+                    Ok(()) => {
+                        if let Some(nv) = shell.get_var(&name) {
+                            v.value = nv.value.clone();
+                        }
+                    }
+                    Err(e) => {
+                        shell.error(&e);
+                        if kind != crate::shell::IdParam::Username {
+                            // Fatal for the UID family: status 1, the rest
+                            // of the list is skipped. The EXIT trap runs at
+                            // script/stdin exit, is skipped in `-c` mode
+                            // (P1.15); interactively the REPL continues.
+                            if !shell.interactive {
+                                shell.fatal_exit = true;
+                            }
+                            return Flow::Exit(1);
+                        }
+                        // USERNAME: report but not fatal; the old value
+                        // stays and the flags below still apply.
+                    }
+                },
+                None => {
+                    v.value = parse_typed_value(shell, &val, array, assoc);
+                }
+            }
         }
         v.integer |= integer;
         v.lower |= lower;
@@ -1821,7 +1926,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
         }
         shell.set_var_full(&name, v);
     }
-    0
+    Flow::Normal(0)
 }
 
 fn parse_typed_value(_shell: &mut Shell, val: &str, array: bool, assoc: bool) -> VarValue {

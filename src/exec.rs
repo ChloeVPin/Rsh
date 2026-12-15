@@ -879,8 +879,18 @@ impl Shell {
                 let flow = sh.run_command(body);
                 sh.func_stack.pop();
                 sh.pop_positional();
-                sh.pop_scope();
+                let id_restore_err = sh.pop_scope();
                 sh.func_depth -= 1;
+                // A failed restore of a function-local ID parameter is fatal:
+                // it aborts the rest of the caller's list (zsh). Interactively
+                // the REPL continues (no sticky fatal state, P1.17).
+                if let Err(e) = id_restore_err {
+                    sh.error(&e);
+                    if !sh.interactive {
+                        sh.fatal_exit = true;
+                    }
+                    return Flow::Exit(flow.status());
+                }
                 match flow {
                     Flow::Return(st) => Flow::Normal(st),
                     other => other,
@@ -1362,10 +1372,21 @@ impl Shell {
         }
         self.func_stack.pop();
         self.pop_positional();
-        self.pop_scope();
+        let id_restore_err = self.pop_scope();
         self.func_depth -= 1;
         if let Some(g) = guard.take() {
             drop(g);
+        }
+        // A failed restore of a function-local ID parameter is fatal: it
+        // overrides the body's flow and aborts the caller's list (zsh),
+        // returning the body's status; the script-vs-`-c` difference lives
+        // in `finish` (P1.15). Interactively the REPL continues (P1.17).
+        if let Err(e) = id_restore_err {
+            self.error(&e);
+            if !self.interactive {
+                self.fatal_exit = true;
+            }
+            return Flow::Exit(flow.status());
         }
         match flow {
             Flow::Return(st) => Flow::Normal(st),
@@ -1413,6 +1434,11 @@ impl Shell {
         // Plain assignments only; `UID+=1` keeps the ordinary integer path.
         if !append {
             if let Some(kind) = crate::shell::IdParam::from_name(name) {
+                // zsh checks read-only before the ID side effect (even a
+                // self-assignment of a read-only parameter fails).
+                if self.get_var(name).map(|v| v.readonly).unwrap_or(false) {
+                    return Err(format!("{name}: read-only variable"));
+                }
                 let raw = value.as_scalar();
                 if kind == crate::shell::IdParam::Username {
                     // USERNAME failures are reported but not fatal (zsh).
@@ -1826,8 +1852,18 @@ impl Shell {
         self.push_positional(args.to_vec(), name.to_string());
         let flow = self.run_list(&list);
         self.pop_positional();
-        self.pop_scope();
+        let id_restore_err = self.pop_scope();
         drop(guard);
+        // A failed restore of a function-local ID parameter is fatal: it
+        // aborts the rest of the caller's list (zsh). Interactively the
+        // REPL continues (no sticky fatal state, P1.17).
+        if let Err(e) = id_restore_err {
+            self.error(&e);
+            if !self.interactive {
+                self.fatal_exit = true;
+            }
+            return Flow::Exit(flow.status());
+        }
         match flow {
             Flow::Return(st) => Flow::Normal(st),
             other => other,

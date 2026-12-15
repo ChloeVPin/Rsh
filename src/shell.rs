@@ -393,6 +393,13 @@ pub struct Shell {
     /// the rest of the current line — as zsh does interactively — but the
     /// REPL continues with the next line (roadmap P1.17).
     pub exiting: bool,
+    /// ID parameters declared local with a value, paired with their
+    /// pre-local value so `pop_scope` can undo the setuid()/setgid() side
+    /// effects (roadmap P1.13).
+    id_restores: Vec<(IdParam, Option<String>)>,
+    /// Per-scope mark into `id_restores` (pushed by `push_scope`, popped by
+    /// `pop_scope`) so each scope only restores its own entries.
+    scope_id_marks: Vec<usize>,
     pub errexit_suppress: usize,
     pub child_depth: usize,
     pub last_cmdsub_status: Option<i32>,
@@ -674,6 +681,8 @@ impl Shell {
             fatal_exit: false,
             command_string_input: false,
             exiting: false,
+            id_restores: Vec::new(),
+            scope_id_marks: Vec::new(),
             errexit_suppress: 0,
             child_depth: 0,
             last_cmdsub_status: None,
@@ -1058,9 +1067,16 @@ impl Shell {
     pub fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
         self.local_options.push(None);
+        self.scope_id_marks.push(self.id_restores.len());
     }
 
-    pub fn pop_scope(&mut self) {
+    /// Pop a scope, restoring any ID parameters declared local within it
+    /// (roadmap P1.13): the kernel IDs go back to their pre-local values and
+    /// `assign_id_param` reseeds the variables. Returns Err for a failed
+    /// UID-family restore syscall — fatal, like a failed assignment (the
+    /// caller converts its flow to `Flow::Exit`); USERNAME failures are
+    /// reported and skipped, as everywhere else.
+    pub fn pop_scope(&mut self) -> Result<(), String> {
         if self
             .scopes
             .pop()
@@ -1072,6 +1088,34 @@ impl Shell {
         if let Some(Some(opts)) = self.local_options.pop() {
             self.options = opts;
         }
+        let mark = self.scope_id_marks.pop().unwrap_or(0);
+        if self.id_restores.len() <= mark {
+            return Ok(());
+        }
+        let tail: Vec<(IdParam, Option<String>)> = self.id_restores.drain(mark..).collect();
+        let mut reported: Option<String> = None;
+        for (kind, old) in tail.into_iter().rev() {
+            let Some(old) = old else { continue };
+            if let Err(e) = self.assign_id_param(kind, &old) {
+                if kind == IdParam::Username {
+                    // Report but never fail (zsh).
+                    self.error(&e);
+                } else {
+                    reported = Some(e);
+                    break;
+                }
+            }
+        }
+        match reported {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// Record an ID parameter declared local with a value so `pop_scope`
+    /// restores the kernel IDs when the scope exits.
+    pub fn push_id_restore(&mut self, kind: IdParam, old_value: Option<String>) {
+        self.id_restores.push((kind, old_value));
     }
 
     /// Save current options to be restored when the current function returns

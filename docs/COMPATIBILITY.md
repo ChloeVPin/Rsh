@@ -163,8 +163,12 @@ and applies `setgid()` then `setuid()`; an unknown name is silently ignored
 and failures never abort (status 0). The prefix form `UID=x cmd` applies the
 syscalls in the parent for in-process commands (restoring the previous IDs
 afterwards) and in the forked child for external ones, exporting the params
-to the child environment. `typeset`/`local` with an ID value is not yet
-wired to the syscalls (roadmap P1.13).
+to the child environment. `typeset`/`declare`/`local`/`readonly` with an ID
+value run the same side effects; a failed function-local assignment aborts
+the body but the function returns status 0 (zsh quirk), while the
+top-level/global form exits 1, and a failed restore at scope exit is fatal
+too. Read-only is checked before the side effect (even a self-assignment of
+a read-only ID parameter fails).
 
 ### Builtins
 

@@ -1653,7 +1653,12 @@ impl<'a> Editor<'a> {
         }
         let new_numeric = self.shell.get_str("NUMERIC");
         self.arg = new_numeric.parse::<i64>().ok();
-        self.shell.pop_scope();
+        // A widget function may have declared an ID parameter local
+        // (`my-widget() { local UID=7 }`); report a failed restore rather
+        // than swallowing it (the editor has no flow to abort here).
+        if let Err(e) = self.shell.pop_scope() {
+            self.shell.error(&e);
+        }
         self.buf = new_buffer.chars().collect();
         self.cursor = new_cursor.min(self.buf.len());
     }

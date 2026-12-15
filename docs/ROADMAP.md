@@ -84,11 +84,20 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       set); ERR_EXIT aborts still run the trap (zsh-verified); pipeline-
       element forks run no trap (zsh-verified); fatal errors abort even
       inside `if` conditions (not caught). Compat test 113.
-- [ ] P1.13 ID side effects through declaration builtins: `typeset UID=7`,
-      `local UID=7`, `readonly UID=7` (with-value forms) bypass assign_var
-      (builtin_typeset uses declare_local/set_var_full). zsh triggers the
-      setuid/setgid side effects there (verified). Hook the typeset path or
-      route typed value assignment through assign_var.
+- [x] P1.13 ID side effects through declaration builtins — done. The
+      with-value forms (`typeset UID=7`, `local UID=7`, `readonly UID=7`,
+      `declare`, `export UID=7`) now run the same setuid()/setgid() path as
+      a bare assignment (assign_id_param), with old values recorded for
+      restore-at-scope-exit (pop_scope returns the restore error; the three
+      function-exit sites and the export/typeset failure sites treat it as
+      fatal). zsh quirks reproduced (65-case -fc + 55-case script matrices,
+      all statuses match; remaining diffs are message-format-only = P5.1):
+      read-only checked before the ID side effect (self-assignment of a
+      read-only ID fails); a failed function-local ID assignment aborts the
+      body but the function returns status 0 while the top-level/global form
+      exits 1; USERNAME failures report but never abort; fatal setters gated
+      on `!interactive` (P1.17: no sticky fatal interactively, so children
+      keep their traps). Compat test 114 (root caveat documented in-file).
 - [x] P1.2 Special params: OPTARG OPTIND + getopts — done. Verified zsh
       semantics empirically (40+ probes): OPTIND seeds as integer 1 and
       OPTARG as "" (neither exported); usage error "not enough arguments"
@@ -305,3 +314,15 @@ Missing builtins (23), grouped; one commit per group:
   zsh also exits 126 for fatals in sourced files) — new roadmap item; a
   fatal inside `eval` is absorbed by the enclosing function in zsh but not
   rsh (pre-existing, all fatal paths).
+- 2026-12-15: P1.13 — ID side effects run through all declaration forms
+  (typeset/declare/local/readonly/export with `NAME=value`), verified with
+  65-case `-fc` + 55-case script differential matrices (all statuses match;
+  residual diffs are message word-order/prefix only, P5.1): read-only is
+  checked before the side effect (even `readonly UID; UID=$UID` fails), a
+  failed function-local assignment aborts the body but returns status 0
+  (top-level form exits 1), USERNAME failures report but never abort, and a
+  failed restore at scope exit is fatal (function-exit sites report it and
+  abort the caller's list). All `fatal_exit` setters now gate on
+  `!interactive` (P1.17 consistency: no sticky fatal state interactively,
+  so child EXIT traps keep running). The widget/compdef scope pops report
+  restore failures instead of swallowing them (review finding).
