@@ -560,16 +560,24 @@ fn ensure_terminfo(shell: &mut Shell) {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
+                    // `name=value` for string caps, `name#value` for numeric
+                    // caps (the `#` is infocmp's numeric flag).
                     let parsed = line
                         .split_once('=')
-                        .or_else(|| line.split_once('#'));
-                    if let Some((name, val)) = parsed {
+                        .map(|p| (p.0, p.1, false))
+                        .or_else(|| line.split_once('#').map(|p| (p.0, p.1, true)));
+                    if let Some((name, val, numeric)) = parsed {
                         let name = name.trim();
                         if name.is_empty() || name.contains(' ') || name.starts_with('#') {
                             continue;
                         }
                         let val = val.trim_end_matches(',').trim_end();
-                        pairs.push((name.to_string(), decode_terminfo(val)));
+                        let val = if numeric {
+                            decode_terminfo_number(val)
+                        } else {
+                            decode_terminfo(val)
+                        };
+                        pairs.push((name.to_string(), val));
                     } else {
                         // Boolean capabilities are printed as `name,' with no
                         // value.
@@ -592,6 +600,16 @@ fn ensure_terminfo(shell: &mut Shell) {
     };
     v.readonly = true;
     shell.global.insert("terminfo".into(), v);
+}
+
+/// infocmp prints some numeric capabilities in hex (`colors#0x100` on
+/// Linux's ncurses); zsh stores them as plain decimal numbers (256).
+fn decode_terminfo_number(s: &str) -> String {
+    let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"));
+    match hex.and_then(|h| i64::from_str_radix(h, 16).ok()) {
+        Some(v) => v.to_string(),
+        None => s.to_string(),
+    }
 }
 
 fn decode_terminfo(s: &str) -> String {
