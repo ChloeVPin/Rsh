@@ -4,7 +4,12 @@ use crate::module_parameter::ModuleParameter;
 use crate::shell::{Shell, VarValue};
 
 pub(crate) const MODULE: &str = "zsh/datetime";
-pub(crate) const FEATURES: &[&str] = &["b:strftime", "p:EPOCHSECONDS", "p:EPOCHREALTIME", "p:epochtime"];
+pub(crate) const FEATURES: &[&str] = &[
+    "b:strftime",
+    "p:EPOCHSECONDS",
+    "p:EPOCHREALTIME",
+    "p:epochtime",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClockParameter {
@@ -27,7 +32,10 @@ impl ClockParameter {
 }
 
 pub(crate) fn now() -> (i64, u32) {
-    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut now) };
     (now.tv_sec as i64, now.tv_nsec as u32)
 }
@@ -37,9 +45,9 @@ impl Shell {
         if index == 0 {
             self.datetime_strftime
         } else {
-            self.global.get(&FEATURES[index][2..]).is_some_and(|v| {
-                matches!(v.module_parameter, Some(ModuleParameter::Clock(_)))
-            })
+            self.global
+                .get(&FEATURES[index][2..])
+                .is_some_and(|v| matches!(v.module_parameter, Some(ModuleParameter::Clock(_))))
         }
     }
 

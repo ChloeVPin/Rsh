@@ -264,9 +264,7 @@ pub fn expand_pattern<'a>(
             WordPart::Sq(s) | WordPart::AnsiC(s) => {
                 return Ok(std::borrow::Cow::Owned(glob::quote_literal(s)))
             }
-            WordPart::Dq(inner) if inner.is_empty() => {
-                return Ok(std::borrow::Cow::Borrowed(""))
-            }
+            WordPart::Dq(inner) if inner.is_empty() => return Ok(std::borrow::Cow::Borrowed("")),
             _ => {}
         }
     }
@@ -426,7 +424,11 @@ fn fast_literal_trim(
     glob_active: bool,
     b: &mut Builder,
 ) -> Result<bool, String> {
-    if !pe.flags.is_empty() || pe.subscript.is_some() || pe.nested.is_some() || is_special_name(&pe.name) {
+    if !pe.flags.is_empty()
+        || pe.subscript.is_some()
+        || pe.nested.is_some()
+        || is_special_name(&pe.name)
+    {
         return Ok(false);
     }
     let (side, pattern) = match &pe.op {
@@ -467,10 +469,12 @@ fn fast_literal_trim(
 fn literal_pattern(w: &Word) -> Option<&str> {
     if w.parts.len() == 1 {
         if let WordPart::Lit(s) = &w.parts[0] {
-            if !s
-                .bytes()
-                .any(|b| matches!(b, b'*' | b'?' | b'[' | 0x01 | b'^' | b'(' | b')' | b'|' | b'~' | b'#'))
-            {
+            if !s.bytes().any(|b| {
+                matches!(
+                    b,
+                    b'*' | b'?' | b'[' | 0x01 | b'^' | b'(' | b')' | b'|' | b'~' | b'#'
+                )
+            }) {
                 return Some(s);
             }
         }
@@ -535,12 +539,39 @@ fn display_var_value(v: &crate::shell::Var, s: &str) -> String {
 fn is_special_name(name: &str) -> bool {
     matches!(
         name,
-        "?" | "$" | "!" | "#" | "@" | "*" | "-" | "_" | "0" | "status" | "pipestatus"
-            | "argv" | "ARGC" | "RANDOM" | "SECONDS" | "LINENO"
-            | "commands" | "functions" | "aliases" | "builtins"
-            | "options" | "parameters" | "history" | "dirstack" | "reswords"
-            | "jobstates" | "jobtexts" | "modules" | "mapfile" | "terminfo"
-            | "funcstack" | "functrace" | "funcfiletrace" | "ZSH_SUBSHELL"
+        "?" | "$"
+            | "!"
+            | "#"
+            | "@"
+            | "*"
+            | "-"
+            | "_"
+            | "0"
+            | "status"
+            | "pipestatus"
+            | "argv"
+            | "ARGC"
+            | "RANDOM"
+            | "SECONDS"
+            | "LINENO"
+            | "commands"
+            | "functions"
+            | "aliases"
+            | "builtins"
+            | "options"
+            | "parameters"
+            | "history"
+            | "dirstack"
+            | "reswords"
+            | "jobstates"
+            | "jobtexts"
+            | "modules"
+            | "mapfile"
+            | "terminfo"
+            | "funcstack"
+            | "functrace"
+            | "funcfiletrace"
+            | "ZSH_SUBSHELL"
     ) || (!name.is_empty() && name.chars().all(|c| c.is_ascii_digit()))
 }
 
@@ -1267,275 +1298,292 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
         values = expand_word(shell, word, Context::NoGlob)?;
         array_like = values.len() > 1;
     } else {
-    match name {
-        "?" => values = vec![shell.last_status.to_string()],
-        "$" => values = vec![shell.pid.to_string()],
-        "!" => values = vec![shell.last_bg_pid.map(|p| p.to_string()).unwrap_or_default()],
-        "#" => values = vec![shell.positional.len().to_string()],
-        "@" => {
-            values = shell.positional.clone();
-            array_like = true;
-            split_at = true;
-        }
-        "*" => {
-            values = shell.positional.clone();
-            array_like = true;
-        }
-        "0" => values = vec![shell.arg0.clone()],
-        "-" => values = vec![option_letters(shell)],
-        "_" => values = vec![shell.last_arg.clone()],
-        n if n.chars().all(|c| c.is_ascii_digit()) => {
-            let idx: usize = n.parse().unwrap_or(0);
-            values = vec![shell.positional.get(idx - 1).cloned().unwrap_or_default()];
-        }
-        _ => {
-            let mut assoc = false;
-            let special_array =
-                matches!(name, "pipestatus" | "argv" | "dirstack" | "history" | "funcstack" | "functrace" | "funcfiletrace");
-            match name {
-                "pipestatus" => {
-                    values = shell.pipestatus.iter().map(|s| s.to_string()).collect();
-                    array_like = true;
-                }
-                "argv" => {
-                    values = shell.positional.clone();
-                    array_like = true;
-                }
-                "ARGC" => values = vec![shell.positional.len().to_string()],
-                "status" => values = vec![shell.last_status.to_string()],
-                "RANDOM" => values = vec![shell.random().to_string()],
-                "SECONDS" => values = vec![shell.start_time.elapsed().as_secs().to_string()],
-                "LINENO" => values = vec![shell.line_no.to_string()],
-                "ZSH_SUBSHELL" => values = vec![shell.subshell_level.to_string()],
-                "funcstack" => {
-                    values = shell.func_stack.iter().rev().cloned().collect();
-                    array_like = true;
-                }
-                "functrace" | "funcfiletrace" => {
-                    values = shell
-                        .func_stack
-                        .iter()
-                        .map(|n| format!("{n}:{}", shell.line_no))
-                        .collect();
-                    array_like = true;
-                }
-                "terminfo" => {
-                    ensure_terminfo(shell);
-                    values = Vec::new();
-                    if let Some(crate::shell::Var {
-                        value: VarValue::Assoc(m),
-                        ..
-                    }) = shell.get_var("terminfo")
-                    {
-                        values = m.iter().map(|(_, v)| v.clone()).collect();
-                        special_pairs = Some(m.clone());
+        match name {
+            "?" => values = vec![shell.last_status.to_string()],
+            "$" => values = vec![shell.pid.to_string()],
+            "!" => values = vec![shell.last_bg_pid.map(|p| p.to_string()).unwrap_or_default()],
+            "#" => values = vec![shell.positional.len().to_string()],
+            "@" => {
+                values = shell.positional.clone();
+                array_like = true;
+                split_at = true;
+            }
+            "*" => {
+                values = shell.positional.clone();
+                array_like = true;
+            }
+            "0" => values = vec![shell.arg0.clone()],
+            "-" => values = vec![option_letters(shell)],
+            "_" => values = vec![shell.last_arg.clone()],
+            n if n.chars().all(|c| c.is_ascii_digit()) => {
+                let idx: usize = n.parse().unwrap_or(0);
+                values = vec![shell.positional.get(idx - 1).cloned().unwrap_or_default()];
+            }
+            _ => {
+                let mut assoc = false;
+                let special_array = matches!(
+                    name,
+                    "pipestatus"
+                        | "argv"
+                        | "dirstack"
+                        | "history"
+                        | "funcstack"
+                        | "functrace"
+                        | "funcfiletrace"
+                );
+                match name {
+                    "pipestatus" => {
+                        values = shell.pipestatus.iter().map(|s| s.to_string()).collect();
                         array_like = true;
-                        assoc = true;
                     }
-                }
-                "commands" => {
-                    ensure_commands(shell);
-                    values = Vec::new();
-                    if let Some(crate::shell::Var {
-                        value: VarValue::Assoc(m),
-                        ..
-                    }) = shell.get_var("commands")
-                    {
-                        values = m.iter().map(|(_, v)| v.clone()).collect();
-                        special_pairs = Some(m.clone());
+                    "argv" => {
+                        values = shell.positional.clone();
                         array_like = true;
-                        assoc = true;
                     }
-                }
-                "functions" => {
-                    let mut pairs: Vec<(String, String)> = shell
-                        .functions
-                        .keys()
-                        .map(|k| (k.clone(), "() { }".to_string()))
-                        .collect();
-                    pairs.sort();
-                    values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                "aliases" => {
-                    let mut pairs: Vec<(String, String)> = shell
-                        .aliases
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect();
-                    pairs.sort();
-                    values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                "builtins" => {
-                    let pairs: Vec<(String, String)> = crate::builtins::builtin_names(shell)
-                        .map(|n| {
-                            let state = if crate::builtins::defined_builtin(shell, n) {
-                                "defined"
-                            } else {
-                                "undefined"
-                            };
-                            (n.to_owned(), state.to_owned())
-                        })
-                        .collect();
-                    values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                "options" => {
-                    let pairs: Vec<(String, String)> = crate::shell::OPTION_NAMES
-                        .iter()
-                        .map(|n| {
-                            (
-                                n.to_string(),
-                                if shell.get_option(n) == Some(true) {
-                                    "on".to_string()
-                                } else {
-                                    "off".to_string()
-                                },
-                            )
-                        })
-                        .collect();
-                    values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                "parameters" => {
-                    if !shell.module_autoloads.is_empty() {
-                        if let Some(subscript) = &pe.subscript {
-                            let key = expand_word(shell, subscript, Context::NoGlob)?.join("");
-                            shell.load_autoloaded_parameter(&glob::unescape(&key))?;
-                            expanded_subscript = Some(key);
+                    "ARGC" => values = vec![shell.positional.len().to_string()],
+                    "status" => values = vec![shell.last_status.to_string()],
+                    "RANDOM" => values = vec![shell.random().to_string()],
+                    "SECONDS" => values = vec![shell.start_time.elapsed().as_secs().to_string()],
+                    "LINENO" => values = vec![shell.line_no.to_string()],
+                    "ZSH_SUBSHELL" => values = vec![shell.subshell_level.to_string()],
+                    "funcstack" => {
+                        values = shell.func_stack.iter().rev().cloned().collect();
+                        array_like = true;
+                    }
+                    "functrace" | "funcfiletrace" => {
+                        values = shell
+                            .func_stack
+                            .iter()
+                            .map(|n| format!("{n}:{}", shell.line_no))
+                            .collect();
+                        array_like = true;
+                    }
+                    "terminfo" => {
+                        ensure_terminfo(shell);
+                        values = Vec::new();
+                        if let Some(crate::shell::Var {
+                            value: VarValue::Assoc(m),
+                            ..
+                        }) = shell.get_var("terminfo")
+                        {
+                            values = m.iter().map(|(_, v)| v.clone()).collect();
+                            special_pairs = Some(m.clone());
+                            array_like = true;
+                            assoc = true;
                         }
                     }
-                    let mut pairs: Vec<(String, String)> = shell
-                        .global
-                        .iter()
-                        .map(|(k, v)| {
-                            if let Some(parameter) = v.module_parameter {
-                                return (k.clone(), parameter.type_name(v.exported));
-                            }
-                            let t = match &v.value {
-                                VarValue::Scalar(_) => {
-                                    if v.integer {
-                                        "integer"
-                                    } else if v.exported {
-                                        "export-scalar"
-                                    } else {
-                                        "scalar"
-                                    }
-                                }
-                                VarValue::Array(_) => "array",
-                                VarValue::Assoc(_) => "association",
-                            };
-                            (k.clone(), t.to_string())
-                        })
-                        .collect();
-                    pairs.extend(shell.autoload_parameter_names()
-                        .filter(|name| !shell.global.contains_key(*name))
-                        .map(|name| (name.to_owned(), "undefined".to_owned())));
-                    pairs.sort();
-                    values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                "history" => {
-                    values = shell.history.clone();
-                    array_like = true;
-                }
-                "mapfile" => {
-                    if let Some(sub) = &pe.subscript {
-                        let subwords = expand_word(shell, sub, Context::NoGlob)?;
-                        let path = subwords.join("");
-                        values = vec![std::fs::read(&crate::shell::string_to_os(&path))
-                            .map(|b| crate::shell::bytes_to_string(&b))
-                            .unwrap_or_default()];
-                        subscript_done = true;
-                    } else {
-                        let mut pairs: Vec<(String, String)> = Vec::new();
-                        if let Ok(rd) = std::fs::read_dir(".") {
-                            for e in rd.flatten() {
-                                pairs.push((
-                                    crate::shell::os_to_string(&e.file_name()),
-                                    String::new(),
-                                ));
-                            }
+                    "commands" => {
+                        ensure_commands(shell);
+                        values = Vec::new();
+                        if let Some(crate::shell::Var {
+                            value: VarValue::Assoc(m),
+                            ..
+                        }) = shell.get_var("commands")
+                        {
+                            values = m.iter().map(|(_, v)| v.clone()).collect();
+                            special_pairs = Some(m.clone());
+                            array_like = true;
+                            assoc = true;
                         }
+                    }
+                    "functions" => {
+                        let mut pairs: Vec<(String, String)> = shell
+                            .functions
+                            .keys()
+                            .map(|k| (k.clone(), "() { }".to_string()))
+                            .collect();
                         pairs.sort();
                         values = pairs.iter().map(|(_, v)| v.clone()).collect();
                         special_pairs = Some(pairs);
                         array_like = true;
                         assoc = true;
                     }
-                }
-                "dirstack" => {
-                    values = shell.dir_stack.clone();
-                    array_like = true;
-                }
-                "reswords" => {
-                    let words = [
-                        "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done",
-                        "case", "esac", "function", "repeat", "select", "time", "in", "[[", "]]",
-                        "{", "}",
-                    ];
-                    let pairs: Vec<(String, String)> = words
-                        .iter()
-                        .map(|w| (w.to_string(), "reserved".to_string()))
-                        .collect();
-                    values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                "jobstates" | "jobtexts" => {
-                    let is_states = name == "jobstates";
-                    let pairs: Vec<(String, String)> = shell
-                        .jobs
-                        .iter()
-                        .map(|j| {
-                            let v = if is_states {
-                                match j.state {
-                                    crate::shell::JobState::Running => "running",
-                                    crate::shell::JobState::Stopped => "suspended",
-                                    crate::shell::JobState::Done(_) => "done",
+                    "aliases" => {
+                        let mut pairs: Vec<(String, String)> = shell
+                            .aliases
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect();
+                        pairs.sort();
+                        values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                        special_pairs = Some(pairs);
+                        array_like = true;
+                        assoc = true;
+                    }
+                    "builtins" => {
+                        let pairs: Vec<(String, String)> = crate::builtins::builtin_names(shell)
+                            .map(|n| {
+                                let state = if crate::builtins::defined_builtin(shell, n) {
+                                    "defined"
+                                } else {
+                                    "undefined"
+                                };
+                                (n.to_owned(), state.to_owned())
+                            })
+                            .collect();
+                        values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                        special_pairs = Some(pairs);
+                        array_like = true;
+                        assoc = true;
+                    }
+                    "options" => {
+                        let pairs: Vec<(String, String)> = crate::shell::OPTION_NAMES
+                            .iter()
+                            .map(|n| {
+                                (
+                                    n.to_string(),
+                                    if shell.get_option(n) == Some(true) {
+                                        "on".to_string()
+                                    } else {
+                                        "off".to_string()
+                                    },
+                                )
+                            })
+                            .collect();
+                        values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                        special_pairs = Some(pairs);
+                        array_like = true;
+                        assoc = true;
+                    }
+                    "parameters" => {
+                        if !shell.module_autoloads.is_empty() {
+                            if let Some(subscript) = &pe.subscript {
+                                let key = expand_word(shell, subscript, Context::NoGlob)?.join("");
+                                shell.load_autoloaded_parameter(&glob::unescape(&key))?;
+                                expanded_subscript = Some(key);
+                            }
+                        }
+                        let mut pairs: Vec<(String, String)> = shell
+                            .global
+                            .iter()
+                            .map(|(k, v)| {
+                                if let Some(parameter) = v.module_parameter {
+                                    return (k.clone(), parameter.type_name(v.exported));
                                 }
-                                .to_string()
-                            } else {
-                                j.cmd.clone()
-                            };
-                            (j.id.to_string(), v)
-                        })
-                        .collect();
-                    values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                "modules" => {
-                    let mut pairs: Vec<_> = shell.loaded_modules.iter()
-                        .map(|&name| (name.to_owned(), "loaded".to_owned()))
-                        .collect();
-                    pairs.extend(shell.module_autoloads.iter().filter_map(|(&name, entries)| {
-                        (!entries.is_empty() && !shell.loaded_modules.contains(name))
-                            .then(|| (name.to_owned(), "autoloaded".to_owned()))
-                    }));
-                    pairs.extend(shell.module_aliases.iter().map(|(name, target)| {
-                        (name.clone(), format!("alias:{target}"))
-                    }));
-                    values = pairs.iter().map(|(_, state)| state.clone()).collect();
-                    special_pairs = Some(pairs);
-                    array_like = true;
-                    assoc = true;
-                }
-                _ => {
-                    match shell.get_var(name) {
+                                let t = match &v.value {
+                                    VarValue::Scalar(_) => {
+                                        if v.integer {
+                                            "integer"
+                                        } else if v.exported {
+                                            "export-scalar"
+                                        } else {
+                                            "scalar"
+                                        }
+                                    }
+                                    VarValue::Array(_) => "array",
+                                    VarValue::Assoc(_) => "association",
+                                };
+                                (k.clone(), t.to_string())
+                            })
+                            .collect();
+                        pairs.extend(
+                            shell
+                                .autoload_parameter_names()
+                                .filter(|name| !shell.global.contains_key(*name))
+                                .map(|name| (name.to_owned(), "undefined".to_owned())),
+                        );
+                        pairs.sort();
+                        values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                        special_pairs = Some(pairs);
+                        array_like = true;
+                        assoc = true;
+                    }
+                    "history" => {
+                        values = shell.history.clone();
+                        array_like = true;
+                    }
+                    "mapfile" => {
+                        if let Some(sub) = &pe.subscript {
+                            let subwords = expand_word(shell, sub, Context::NoGlob)?;
+                            let path = subwords.join("");
+                            values = vec![std::fs::read(&crate::shell::string_to_os(&path))
+                                .map(|b| crate::shell::bytes_to_string(&b))
+                                .unwrap_or_default()];
+                            subscript_done = true;
+                        } else {
+                            let mut pairs: Vec<(String, String)> = Vec::new();
+                            if let Ok(rd) = std::fs::read_dir(".") {
+                                for e in rd.flatten() {
+                                    pairs.push((
+                                        crate::shell::os_to_string(&e.file_name()),
+                                        String::new(),
+                                    ));
+                                }
+                            }
+                            pairs.sort();
+                            values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                            special_pairs = Some(pairs);
+                            array_like = true;
+                            assoc = true;
+                        }
+                    }
+                    "dirstack" => {
+                        values = shell.dir_stack.clone();
+                        array_like = true;
+                    }
+                    "reswords" => {
+                        let words = [
+                            "if", "then", "else", "elif", "fi", "for", "while", "until", "do",
+                            "done", "case", "esac", "function", "repeat", "select", "time", "in",
+                            "[[", "]]", "{", "}",
+                        ];
+                        let pairs: Vec<(String, String)> = words
+                            .iter()
+                            .map(|w| (w.to_string(), "reserved".to_string()))
+                            .collect();
+                        values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                        special_pairs = Some(pairs);
+                        array_like = true;
+                        assoc = true;
+                    }
+                    "jobstates" | "jobtexts" => {
+                        let is_states = name == "jobstates";
+                        let pairs: Vec<(String, String)> = shell
+                            .jobs
+                            .iter()
+                            .map(|j| {
+                                let v = if is_states {
+                                    match j.state {
+                                        crate::shell::JobState::Running => "running",
+                                        crate::shell::JobState::Stopped => "suspended",
+                                        crate::shell::JobState::Done(_) => "done",
+                                    }
+                                    .to_string()
+                                } else {
+                                    j.cmd.clone()
+                                };
+                                (j.id.to_string(), v)
+                            })
+                            .collect();
+                        values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                        special_pairs = Some(pairs);
+                        array_like = true;
+                        assoc = true;
+                    }
+                    "modules" => {
+                        let mut pairs: Vec<_> = shell
+                            .loaded_modules
+                            .iter()
+                            .map(|&name| (name.to_owned(), "loaded".to_owned()))
+                            .collect();
+                        pairs.extend(shell.module_autoloads.iter().filter_map(
+                            |(&name, entries)| {
+                                (!entries.is_empty() && !shell.loaded_modules.contains(name))
+                                    .then(|| (name.to_owned(), "autoloaded".to_owned()))
+                            },
+                        ));
+                        pairs.extend(
+                            shell
+                                .module_aliases
+                                .iter()
+                                .map(|(name, target)| (name.clone(), format!("alias:{target}"))),
+                        );
+                        values = pairs.iter().map(|(_, state)| state.clone()).collect();
+                        special_pairs = Some(pairs);
+                        array_like = true;
+                        assoc = true;
+                    }
+                    _ => match shell.get_var(name) {
                         Some(v) => match v.current_value(shell).as_ref() {
                             VarValue::Scalar(s) => values = vec![display_var_value(v, s)],
                             VarValue::Array(a) => {
@@ -1544,7 +1592,9 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                             }
                             VarValue::Assoc(m) => {
                                 values = m.iter().map(|(_, v)| v.clone()).collect();
-                                if v.module_parameter == Some(crate::module_parameter::ModuleParameter::Sysparams) {
+                                if v.module_parameter
+                                    == Some(crate::module_parameter::ModuleParameter::Sysparams)
+                                {
                                     special_pairs = Some(m.clone());
                                 }
                                 array_like = true;
@@ -1555,61 +1605,61 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                             values = Vec::new();
                             param_unset = true;
                         }
-                    }
+                    },
                 }
-            }
-            if !subscript_done {
-                if let Some(sub) = &pe.subscript {
-                let subtext = match expanded_subscript.take() {
-                    Some(key) => key,
-                    None => expand_word(shell, sub, Context::NoGlob)?.join(""),
-                };
-                if let Some(pairs) = &special_pairs {
-                    if subtext == "@" || subtext == "*" {
-                        values = pairs.iter().map(|(_, v)| v.clone()).collect();
-                        split_at = subtext == "@";
-                        array_like = true;
-                    } else {
-                        values = pairs
-                            .iter()
-                            .find(|(k, _)| *k == subtext)
-                            .map(|(_, v)| vec![v.clone()])
-                            .unwrap_or_default();
-                        array_like = false;
+                if !subscript_done {
+                    if let Some(sub) = &pe.subscript {
+                        let subtext = match expanded_subscript.take() {
+                            Some(key) => key,
+                            None => expand_word(shell, sub, Context::NoGlob)?.join(""),
+                        };
+                        if let Some(pairs) = &special_pairs {
+                            if subtext == "@" || subtext == "*" {
+                                values = pairs.iter().map(|(_, v)| v.clone()).collect();
+                                split_at = subtext == "@";
+                                array_like = true;
+                            } else {
+                                values = pairs
+                                    .iter()
+                                    .find(|(k, _)| *k == subtext)
+                                    .map(|(_, v)| vec![v.clone()])
+                                    .unwrap_or_default();
+                                array_like = false;
+                            }
+                        } else if shell.get_var(name).is_some_and(|v| {
+                            v.module_parameter.is_some() && matches!(v.value, VarValue::Array(_))
+                        }) {
+                            if subtext == "@" || subtext == "*" {
+                                split_at = subtext == "@";
+                            } else {
+                                values =
+                                    select_array_subscript(shell, &values, subtext.trim(), true)?;
+                                array_like = subtext.contains(',');
+                            }
+                        } else if special_array {
+                            if subtext == "@" || subtext == "*" {
+                                split_at = subtext == "@";
+                            } else {
+                                let n = arith::eval_str(shell, &subtext).unwrap_or(1);
+                                let pos = if n <= 0 { 0 } else { (n - 1) as usize };
+                                values = values.get(pos).cloned().into_iter().collect();
+                                array_like = false;
+                            }
+                        } else {
+                            let selected = select_subscript(shell, name, &subtext, assoc)?;
+                            values = selected;
+                            array_like = true;
+                            if subtext == "@" {
+                                split_at = true;
+                            }
+                            if subtext == "*" {
+                                split_at = false;
+                            }
+                        }
                     }
-                } else if shell.get_var(name).is_some_and(|v| {
-                    v.module_parameter.is_some() && matches!(v.value, VarValue::Array(_))
-                }) {
-                    if subtext == "@" || subtext == "*" {
-                        split_at = subtext == "@";
-                    } else {
-                        values = select_array_subscript(shell, &values, subtext.trim(), true)?;
-                        array_like = subtext.contains(',');
-                    }
-                } else if special_array {
-                    if subtext == "@" || subtext == "*" {
-                        split_at = subtext == "@";
-                    } else {
-                        let n = arith::eval_str(shell, &subtext).unwrap_or(1);
-                        let pos = if n <= 0 { 0 } else { (n - 1) as usize };
-                        values = values.get(pos).cloned().into_iter().collect();
-                        array_like = false;
-                    }
-                } else {
-                    let selected = select_subscript(shell, name, &subtext, assoc)?;
-                    values = selected;
-                    array_like = true;
-                    if subtext == "@" {
-                        split_at = true;
-                    }
-                    if subtext == "*" {
-                        split_at = false;
-                    }
-                }
                 }
             }
         }
-    }
     }
 
     // NOUNSET: referring to an unset parameter is an error unless a default
@@ -1697,8 +1747,7 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                 }
                 ParamOp::Error { .. } => {
                     if trigger {
-                        let msg = expand_word(shell, word, Context::NoGlob)?
-                            .join(" ");
+                        let msg = expand_word(shell, word, Context::NoGlob)?.join(" ");
                         let msg = if msg.is_empty() {
                             format!("{name}: parameter not set")
                         } else {
@@ -1802,7 +1851,11 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                 if !shell.options.multibyte {
                     let bytes = crate::shell::string_to_bytes(&s);
                     let n = bytes.len() as i64;
-                    let start = if off < 0 { (n + off).max(0) } else { off.min(n) } as usize;
+                    let start = if off < 0 {
+                        (n + off).max(0)
+                    } else {
+                        off.min(n)
+                    } as usize;
                     let end = match len {
                         Some(l) if l >= 0 => ((start as i64 + l) as usize).min(bytes.len()),
                         Some(l) => ((bytes.len() as i64 + l) as usize).min(bytes.len()),
@@ -1812,7 +1865,11 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                 } else {
                     let chars: Vec<char> = s.chars().collect();
                     let n = chars.len() as i64;
-                    let start = if off < 0 { (n + off).max(0) } else { off.min(n) } as usize;
+                    let start = if off < 0 {
+                        (n + off).max(0)
+                    } else {
+                        off.min(n)
+                    } as usize;
                     let end = match len {
                         Some(l) if l >= 0 => ((start as i64 + l) as usize).min(chars.len()),
                         Some(l) => ((chars.len() as i64 + l) as usize).min(chars.len()),
@@ -1885,7 +1942,9 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                     .into_iter()
                     .map(|v| {
                         let n = arith::eval_str(shell, &v).unwrap_or(0);
-                        char::from_u32(n as u32).map(String::from).unwrap_or_default()
+                        char::from_u32(n as u32)
+                            .map(String::from)
+                            .unwrap_or_default()
                     })
                     .collect();
             }
@@ -1935,7 +1994,8 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                         VarValue::Scalar(_) => "scalar",
                         VarValue::Array(_) => "array",
                         VarValue::Assoc(_) => "association",
-                    }.to_owned()
+                    }
+                    .to_owned()
                 });
                 values = vec![kind];
                 array_like = false;
@@ -1957,22 +2017,13 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                 array_like = false;
             }
             Flag::Indirect => {
-                values = values
-                    .into_iter()
-                    .map(|v| shell.get_str(&v))
-                    .collect();
+                values = values.into_iter().map(|v| shell.get_str(&v)).collect();
             }
             Flag::HistMod(m) => {
-                values = values
-                    .into_iter()
-                    .map(|v| apply_hist_mod(&v, *m))
-                    .collect();
+                values = values.into_iter().map(|v| apply_hist_mod(&v, *m)).collect();
             }
             Flag::Cap => {
-                values = values
-                    .into_iter()
-                    .map(|v| capitalize_words(&v))
-                    .collect();
+                values = values.into_iter().map(|v| capitalize_words(&v)).collect();
             }
             Flag::ForceArray => {
                 // An unset parameter still expands to one empty element.
@@ -2203,7 +2254,10 @@ fn select_subscript(
             } else {
                 let i = arith::eval_str(shell, sub)?;
                 let idx = to_idx(i);
-                Ok(chars.get(idx).map(|c| vec![c.to_string()]).unwrap_or_default())
+                Ok(chars
+                    .get(idx)
+                    .map(|c| vec![c.to_string()])
+                    .unwrap_or_default())
             }
         }
         VarValue::Assoc(_) => Ok(Vec::new()),
@@ -2267,7 +2321,8 @@ fn capitalize_words(s: &str) -> String {
     out
 }
 
-fn apply_hist_mod(s: &str, m: char) -> String {    match m {
+fn apply_hist_mod(s: &str, m: char) -> String {
+    match m {
         'h' => match s.rfind('/') {
             Some(0) => "/".to_string(),
             Some(i) => s[..i].to_string(),
@@ -2308,8 +2363,7 @@ fn find_replace_match(
                         return Some((offset + start, offset + end))
                     }
                     Some((start, _)) => {
-                        offset += start
-                            + rest[start..].chars().next().map_or(1, char::len_utf8);
+                        offset += start + rest[start..].chars().next().map_or(1, char::len_utf8);
                     }
                     None => return None,
                 }
@@ -2436,8 +2490,30 @@ pub fn shell_quote_backslash(s: &str) -> String {
     for c in s.chars() {
         if matches!(
             c,
-            ' ' | '\t' | '\n' | '$' | '`' | '"' | '\'' | '\\' | '&' | ';' | '|' | '<' | '>' | '(' | ')'
-                | '*' | '?' | '[' | ']' | '{' | '}' | '!' | '#' | '~' | '^'
+            ' ' | '\t'
+                | '\n'
+                | '$'
+                | '`'
+                | '"'
+                | '\''
+                | '\\'
+                | '&'
+                | ';'
+                | '|'
+                | '<'
+                | '>'
+                | '('
+                | ')'
+                | '*'
+                | '?'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '!'
+                | '#'
+                | '~'
+                | '^'
         ) {
             out.push('\\');
         }
@@ -2567,8 +2643,7 @@ fn minimal_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".into();
     }
-    if s
-        .chars()
+    if s.chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':'))
     {
         return s.to_string();

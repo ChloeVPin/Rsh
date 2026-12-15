@@ -34,12 +34,7 @@ pub fn err(s: &str) {
     write_fd(2, &crate::shell::string_to_bytes(s));
 }
 
-pub fn dispatch(
-    shell: &mut Shell,
-    name: &str,
-    args: &[String],
-    redirs: &[Redir],
-) -> Option<Flow> {
+pub fn dispatch(shell: &mut Shell, name: &str, args: &[String], redirs: &[Redir]) -> Option<Flow> {
     if !defined_builtin(shell, name) {
         use crate::module_features::FeatureAutoload::*;
         match shell.load_autoloaded_feature('b', name) {
@@ -51,7 +46,11 @@ pub fn dispatch(
             }
             Undefined(message) => {
                 err(&format!("{message}\n"));
-                return Some(if shell.interactive { Flow::Normal(1) } else { Flow::Exit(1) });
+                return Some(if shell.interactive {
+                    Flow::Normal(1)
+                } else {
+                    Flow::Exit(1)
+                });
             }
         }
     }
@@ -193,22 +192,115 @@ pub(crate) fn defined_builtin(shell: &Shell, name: &str) -> bool {
 
 pub fn builtin_names<'a>(shell: &'a Shell) -> impl Iterator<Item = &'a str> + 'a {
     [
-        ":", "true", "false", "echo", "print", "printf", "cd", "pwd", "pushd", "popd",
-        "dirs", "test", "[", "let", "export", "typeset", "declare", "local", "readonly", "private",
-        "unset", "set", "shift", "source", ".", "eval", "exec", "command", "builtin",
-        "type", "which", "whence", "alias", "unalias", "jobs", "fg", "bg", "wait",
-        "disown", "kill", "trap", "read", "umask", "setopt", "unsetopt", "emulate",
-        "hash", "rehash", "exit", "return", "break", "continue", "history", "getopts",
-        "zmodload", "autoload", "unfunction", "functions", "times", "strftime",
-        "bindkey", "zstyle", "zprof", "log", "zparseopts", "zformat", "zselect", "sched", "vared", "zpty", "ztcp", "zsocket", "mkdir", "rmdir", "rm", "mv", "ln", "chmod", "chown", "chgrp", "sync", "stat", "zstat", "ulimit", "compinit", "compdef", "compctl", "compadd", "compset",
-        "compquote", "zle", "compcall", "comparguments", "compdescribe", "compfiles", "compgroups",
-        "comptags", "comptry", "compvalues",
+        ":",
+        "true",
+        "false",
+        "echo",
+        "print",
+        "printf",
+        "cd",
+        "pwd",
+        "pushd",
+        "popd",
+        "dirs",
+        "test",
+        "[",
+        "let",
+        "export",
+        "typeset",
+        "declare",
+        "local",
+        "readonly",
+        "private",
+        "unset",
+        "set",
+        "shift",
+        "source",
+        ".",
+        "eval",
+        "exec",
+        "command",
+        "builtin",
+        "type",
+        "which",
+        "whence",
+        "alias",
+        "unalias",
+        "jobs",
+        "fg",
+        "bg",
+        "wait",
+        "disown",
+        "kill",
+        "trap",
+        "read",
+        "umask",
+        "setopt",
+        "unsetopt",
+        "emulate",
+        "hash",
+        "rehash",
+        "exit",
+        "return",
+        "break",
+        "continue",
+        "history",
+        "getopts",
+        "zmodload",
+        "autoload",
+        "unfunction",
+        "functions",
+        "times",
+        "strftime",
+        "bindkey",
+        "zstyle",
+        "zprof",
+        "log",
+        "zparseopts",
+        "zformat",
+        "zselect",
+        "sched",
+        "vared",
+        "zpty",
+        "ztcp",
+        "zsocket",
+        "mkdir",
+        "rmdir",
+        "rm",
+        "mv",
+        "ln",
+        "chmod",
+        "chown",
+        "chgrp",
+        "sync",
+        "stat",
+        "zstat",
+        "ulimit",
+        "compinit",
+        "compdef",
+        "compctl",
+        "compadd",
+        "compset",
+        "compquote",
+        "zle",
+        "compcall",
+        "comparguments",
+        "compdescribe",
+        "compfiles",
+        "compgroups",
+        "comptags",
+        "comptry",
+        "compvalues",
     ]
     .into_iter()
     .filter(move |name| *name != "strftime" || shell.datetime_strftime)
     .chain(crate::module_features::system_builtins(shell))
     .map(|name| -> &'a str { name })
-    .chain(shell.autoload_builtin_names().filter(move |name| !defined_builtin(shell, name)))
+    .chain(
+        shell
+            .autoload_builtin_names()
+            .filter(move |name| !defined_builtin(shell, name)),
+    )
 }
 
 fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
@@ -396,8 +488,8 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
             shell.comp_call_requested = true;
             Flow::Normal(0)
         }
-        "comparguments" | "compdescribe" | "compfiles" | "compgroups" | "comptags"
-        | "comptry" | "compvalues" => Flow::Normal(1),
+        "comparguments" | "compdescribe" | "compfiles" | "compgroups" | "comptags" | "comptry"
+        | "compvalues" => Flow::Normal(1),
         _ => Flow::Normal(1),
     }
 }
@@ -761,7 +853,11 @@ fn simple_format(fmt: &str, args: &[String]) -> String {
                     let text = format_g(v, prec, conv == 'G');
                     apply_width(&spec, &text)
                 }
-                'c' => arg.chars().next().map(|c| c.to_string()).unwrap_or_default(),
+                'c' => arg
+                    .chars()
+                    .next()
+                    .map(|c| c.to_string())
+                    .unwrap_or_default(),
                 'b' => interpret_escapes(&arg, false).0,
                 'q' => crate::expand::shell_quote_backslash(&arg),
                 _ => {
@@ -815,7 +911,10 @@ fn format_exp(v: f64, prec: usize, upper: bool) -> String {
 }
 
 fn trim_g(mut s: String) -> String {
-    let exp = s.find(['e', 'E']).map(|i| s.split_off(i)).unwrap_or_default();
+    let exp = s
+        .find(['e', 'E'])
+        .map(|i| s.split_off(i))
+        .unwrap_or_default();
     if s.contains('.') {
         while s.ends_with('0') {
             s.pop();
@@ -854,7 +953,8 @@ fn apply_num_spec(spec: &str, _val: f64, text: &str, conv: char) -> String {
             '.' => in_prec = true,
             d if d.is_ascii_digit() => {
                 if in_prec {
-                    precision = Some(precision.unwrap_or(0) * 10 + d.to_digit(10).unwrap() as usize);
+                    precision =
+                        Some(precision.unwrap_or(0) * 10 + d.to_digit(10).unwrap() as usize);
                 } else {
                     width = width * 10 + d.to_digit(10).unwrap() as usize;
                 }
@@ -911,7 +1011,10 @@ fn builtin_cd(shell: &mut Shell, args: &[String]) -> i32 {
     }
     // cdable vars
     let mut target = target;
-    if !target.starts_with('/') && shell.options.cdable_vars && !std::path::Path::new(&target).exists() {
+    if !target.starts_with('/')
+        && shell.options.cdable_vars
+        && !std::path::Path::new(&target).exists()
+    {
         if let Some(v) = shell.get_scalar(&target) {
             target = v;
         }
@@ -1126,16 +1229,45 @@ impl<'a> TestParser<'a> {
 fn is_test_unary(s: &str) -> bool {
     matches!(
         s,
-        "-f" | "-d" | "-e" | "-L" | "-h" | "-r" | "-w" | "-x" | "-s" | "-z" | "-n" | "-b"
-            | "-c" | "-p" | "-S" | "-g" | "-u" | "-k" | "-t" | "-o" | "-v"
+        "-f" | "-d"
+            | "-e"
+            | "-L"
+            | "-h"
+            | "-r"
+            | "-w"
+            | "-x"
+            | "-s"
+            | "-z"
+            | "-n"
+            | "-b"
+            | "-c"
+            | "-p"
+            | "-S"
+            | "-g"
+            | "-u"
+            | "-k"
+            | "-t"
+            | "-o"
+            | "-v"
     )
 }
 
 fn is_test_binary(s: &str) -> bool {
     matches!(
         s,
-        "=" | "==" | "!=" | "<" | ">" | "-eq" | "-ne" | "-lt" | "-gt" | "-le" | "-ge"
-            | "-nt" | "-ot" | "-ef"
+        "=" | "=="
+            | "!="
+            | "<"
+            | ">"
+            | "-eq"
+            | "-ne"
+            | "-lt"
+            | "-gt"
+            | "-le"
+            | "-ge"
+            | "-nt"
+            | "-ot"
+            | "-ef"
     )
 }
 
@@ -1162,7 +1294,10 @@ fn test_unary(shell: &mut Shell, op: &str, arg: &str) -> bool {
         "-g" => mode_bits(arg, 0o2000),
         "-u" => mode_bits(arg, 0o4000),
         "-k" => mode_bits(arg, 0o1000),
-        "-t" => arg.parse::<i32>().map(|fd| unsafe { libc::isatty(fd) } == 1).unwrap_or(false),
+        "-t" => arg
+            .parse::<i32>()
+            .map(|fd| unsafe { libc::isatty(fd) } == 1)
+            .unwrap_or(false),
         "-o" => shell.get_option(arg).unwrap_or(false),
         "-v" => crate::expand::test_parameter(shell, arg),
         _ => false,
@@ -1254,15 +1389,15 @@ fn builtin_let(shell: &mut Shell, args: &[String]) -> i32 {
 
 fn builtin_export(shell: &mut Shell, args: &[String]) -> i32 {
     if args.is_empty() || args.iter().all(|a| a == "-p") {
-        let mut entries: Vec<_> = shell
-            .global
-            .iter()
-            .filter(|(_, v)| v.exported)
-            .collect();
+        let mut entries: Vec<_> = shell.global.iter().filter(|(_, v)| v.exported).collect();
         entries.sort_by_key(|(name, _)| *name);
         for (k, v) in entries {
             if !print_module_declaration(k, v) {
-                out(&format!("export {}={}\n", k, crate::expand::shell_quote_for_display(&v.value.as_scalar())));
+                out(&format!(
+                    "export {}={}\n",
+                    k,
+                    crate::expand::shell_quote_for_display(&v.value.as_scalar())
+                ));
             }
         }
         return 0;
@@ -1331,8 +1466,28 @@ fn zsh_quote(s: &str) -> String {
     let unsafe_char = |c: char| {
         matches!(
             c,
-            ' ' | '"' | '#' | '$' | '&' | '\'' | '(' | ')' | '*' | ';' | '<' | '=' | '>'
-                | '?' | '[' | '\\' | ']' | '^' | '`' | '{' | '|' | '}' | '~'
+            ' ' | '"'
+                | '#'
+                | '$'
+                | '&'
+                | '\''
+                | '('
+                | ')'
+                | '*'
+                | ';'
+                | '<'
+                | '='
+                | '>'
+                | '?'
+                | '['
+                | '\\'
+                | ']'
+                | '^'
+                | '`'
+                | '{'
+                | '|'
+                | '}'
+                | '~'
         )
     };
     if !s.chars().any(unsafe_char) {
@@ -1438,8 +1593,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
     let mut names: Vec<&String> = Vec::new();
     let private_decl = cmd == "private";
     // In a function, typeset/declare/readonly create locals like `local`.
-    let local_default = matches!(cmd, "local" | "typeset" | "declare" | "readonly")
-        || private_decl;
+    let local_default = matches!(cmd, "local" | "typeset" | "declare" | "readonly") || private_decl;
     let mut readonly = cmd == "readonly";
     let mut remove_readonly = false;
     let mut i = 0;
@@ -1534,8 +1688,19 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
                     return 1;
                 }
             } else {
-                if array || assoc || integer || float_flag.is_some() || lower || upper || unique || readonly || remove_readonly {
-                    err(&format!("{cmd}: {base}: can't change type of autoloaded parameter\n"));
+                if array
+                    || assoc
+                    || integer
+                    || float_flag.is_some()
+                    || lower
+                    || upper
+                    || unique
+                    || readonly
+                    || remove_readonly
+                {
+                    err(&format!(
+                        "{cmd}: {base}: can't change type of autoloaded parameter\n"
+                    ));
                     return 1;
                 }
                 out(&format!("{name}\n"));
@@ -1543,15 +1708,22 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
             }
         }
         if base != name && !use_local {
-            if value.is_some() && shell.get_var(base).is_some_and(|v| v.module_parameter.is_some()) {
+            if value.is_some()
+                && shell
+                    .get_var(base)
+                    .is_some_and(|v| v.module_parameter.is_some())
+            {
                 err(&format!("{cmd}: {base}: read-only variable\n"));
                 return 1;
             }
         }
         let parameter = shell.get_var(&name).and_then(|v| v.module_parameter);
         if use_local {
-            let mut v = shell.get_var(&name)
-                .filter(|v| v.module_parameter.is_none()).cloned().unwrap_or_default();
+            let mut v = shell
+                .get_var(&name)
+                .filter(|v| v.module_parameter.is_none())
+                .cloned()
+                .unwrap_or_default();
             if let Some(val) = value {
                 v.value = parse_typed_value(shell, &val, array, assoc);
             }
@@ -1570,7 +1742,8 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
         }
         if let Some(parameter) = parameter {
             let flag = parameter.type_flag();
-            let changes_type = remove_readonly || (assoc && flag != 'A')
+            let changes_type = remove_readonly
+                || (assoc && flag != 'A')
                 || (array && flag != 'a')
                 || (integer && flag != 'i')
                 || (float_flag.is_some() && flag != 'F');
@@ -1585,13 +1758,24 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> i32 {
             }
             if export {
                 shell.export_var(&name, true);
-            } else if !(assoc || array || integer || float_flag.is_some() || lower || upper || unique || readonly) {
+            } else if !(assoc
+                || array
+                || integer
+                || float_flag.is_some()
+                || lower
+                || upper
+                || unique
+                || readonly)
+            {
                 if let Some(var) = shell.get_var(&name) {
                     let value = match var.current_value(shell).as_ref() {
                         VarValue::Scalar(value) => value.clone(),
                         VarValue::Array(values) => format!("( {} )", values.join(" ")),
                         VarValue::Assoc(pairs) => {
-                            let entries = pairs.iter().map(|(k, v)| format!("[{k}]={v}")).collect::<Vec<_>>();
+                            let entries = pairs
+                                .iter()
+                                .map(|(k, v)| format!("[{k}]={v}"))
+                                .collect::<Vec<_>>();
                             format!("( {} )", entries.join(" "))
                         }
                     };
@@ -1683,8 +1867,13 @@ fn builtin_unset(shell: &mut Shell, args: &[String]) -> i32 {
         } else {
             let subscript = crate::exec::split_name_subscript(a);
             let base = subscript.map_or(a.as_str(), |(base, _)| base);
-            if subscript.is_some() && !shell.var_exists(base) && shell.has_parameter_placeholder(base) {
-                err(&format!("unset: {base}: assignment to invalid subscript range\n"));
+            if subscript.is_some()
+                && !shell.var_exists(base)
+                && shell.has_parameter_placeholder(base)
+            {
+                err(&format!(
+                    "unset: {base}: assignment to invalid subscript range\n"
+                ));
                 status = 1;
                 continue;
             }
@@ -1710,7 +1899,11 @@ fn builtin_set(shell: &mut Shell, args: &[String]) -> i32 {
             .collect();
         entries.sort();
         for (k, v) in entries {
-            out(&format!("{}={}\n", k, crate::expand::shell_quote_for_display(&v)));
+            out(&format!(
+                "{}={}\n",
+                k,
+                crate::expand::shell_quote_for_display(&v)
+            ));
         }
         return 0;
     }
@@ -1904,7 +2097,9 @@ fn builtin_alias(shell: &mut Shell, args: &[String]) -> i32 {
     for a in args {
         match a.find('=') {
             Some(eq) => {
-                shell.aliases.insert(a[..eq].to_string(), a[eq + 1..].to_string());
+                shell
+                    .aliases
+                    .insert(a[..eq].to_string(), a[eq + 1..].to_string());
             }
             None => {
                 if let Some(v) = shell.aliases.get(a) {
@@ -2379,7 +2574,10 @@ fn builtin_read(shell: &mut Shell, args: &[String]) -> i32 {
             }
         }
         let text = crate::shell::bytes_to_string(&bytes);
-        let target = names.first().cloned().unwrap_or_else(|| "REPLY".to_string());
+        let target = names
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "REPLY".to_string());
         return read_assign(shell, &target, VarValue::Scalar(text));
     }
     let _echo_guard = if no_echo && unsafe { libc::isatty(fd) } == 1 {
@@ -2461,7 +2659,12 @@ fn builtin_umask(args: &[String]) -> i32 {
     if args[0] == "-S" {
         let mask = unsafe { libc::umask(0) };
         unsafe { libc::umask(mask) };
-        out(&format!("u={} g={} o={}\n", 7 - ((mask >> 6) & 7), 7 - ((mask >> 3) & 7), 7 - (mask & 7)));
+        out(&format!(
+            "u={} g={} o={}\n",
+            7 - ((mask >> 6) & 7),
+            7 - ((mask >> 3) & 7),
+            7 - (mask & 7)
+        ));
         return 0;
     }
     if let Ok(m) = u32::from_str_radix(&args[0], 8) {
@@ -2472,8 +2675,6 @@ fn builtin_umask(args: &[String]) -> i32 {
         1
     }
 }
-
-
 
 fn builtin_setopt(shell: &mut Shell, args: &[String], on: bool) -> i32 {
     if args.is_empty() {
@@ -2625,9 +2826,7 @@ fn builtin_bindkey(shell: &mut Shell, args: &[String]) -> i32 {
                 }
                 let target = shell.keymap_names[&n];
                 match shell.keymap_primary.get(&target) {
-                    Some(primary) if *primary != n => {
-                        out(&format!("bindkey -A {primary} {n}\n"))
-                    }
+                    Some(primary) if *primary != n => out(&format!("bindkey -A {primary} {n}\n")),
                     _ => out(&format!("bindkey -N {n}\n")),
                 }
             } else {
@@ -2647,7 +2846,12 @@ fn builtin_bindkey(shell: &mut Shell, args: &[String]) -> i32 {
                 err(&format!("bindkey: no such keymap `{n}'\n"));
                 return 1;
             };
-            if shell.keymap_primary.get(&target).map(|p| p == n).unwrap_or(false) {
+            if shell
+                .keymap_primary
+                .get(&target)
+                .map(|p| p == n)
+                .unwrap_or(false)
+            {
                 shell.keymap_primary.remove(&target);
                 if let Some((next, _)) = shell.keymap_names.iter().find(|(_, t)| **t == target) {
                     shell.keymap_primary.insert(target, next.clone());
@@ -2682,7 +2886,12 @@ fn builtin_bindkey(shell: &mut Shell, args: &[String]) -> i32 {
         let idx = shell.extra_keymaps.len() - 1;
         let target = KeymapRef::Extra(idx);
         if let Some(old) = shell.keymap_names.insert(n.clone(), target) {
-            if shell.keymap_primary.get(&old).map(|p| p == n).unwrap_or(false) {
+            if shell
+                .keymap_primary
+                .get(&old)
+                .map(|p| p == n)
+                .unwrap_or(false)
+            {
                 shell.keymap_primary.remove(&old);
             }
         }
@@ -2754,7 +2963,9 @@ fn builtin_bindkey(shell: &mut Shell, args: &[String]) -> i32 {
         for arg in &rest {
             let bytes = notation_bytes(arg);
             shell.keymap_strings_mut(target).remove(&bytes);
-            shell.keymap_widgets_mut(target).insert(bytes, "undefined-key".into());
+            shell
+                .keymap_widgets_mut(target)
+                .insert(bytes, "undefined-key".into());
         }
     } else if rest.is_empty() {
         let (chain_map, chain_widgets, chain_strings) = keymap_chain(shell, target);
@@ -2860,7 +3071,11 @@ fn keymap_chain(
             }
         }
     }
-    let mut out = (None, std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    let mut out = (
+        None,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    );
     walk(shell, target, 0, &mut out);
     out
 }
@@ -3196,9 +3411,7 @@ fn builtin_zstyle(shell: &mut Shell, args: &[String]) -> i32 {
         return 0;
     }
     if let Some(kind) = mode {
-        let vals = shell
-            .zstyle_lookup(&pattern, &style)
-            .unwrap_or_default();
+        let vals = shell.zstyle_lookup(&pattern, &style).unwrap_or_default();
         if kind == 't' {
             if vals.is_empty() {
                 return 2;
@@ -3219,8 +3432,8 @@ fn builtin_zstyle(shell: &mut Shell, args: &[String]) -> i32 {
             's' => shell.set_scalar(&varname, vals.join(" ")),
             'a' => shell.set_array(&varname, vals),
             'b' => {
-                let truth = vals.len() == 1
-                    && matches!(vals[0].as_str(), "yes" | "true" | "on" | "1");
+                let truth =
+                    vals.len() == 1 && matches!(vals[0].as_str(), "yes" | "true" | "on" | "1");
                 shell.set_scalar(&varname, if truth { "yes" } else { "no" });
             }
             _ => {}
@@ -3295,7 +3508,12 @@ fn builtin_ulimit(args: &[String]) -> i32 {
         for (flag, res, label) in all {
             let mut rl: libc::rlimit = unsafe { std::mem::zeroed() };
             if unsafe { libc::getrlimit(res, &mut rl) } == 0 {
-                out(&format!("{:>16} (-{}) {}\n", label, flag, fmt_limit(rl.rlim_cur)));
+                out(&format!(
+                    "{:>16} (-{}) {}\n",
+                    label,
+                    flag,
+                    fmt_limit(rl.rlim_cur)
+                ));
             }
         }
         return 0;
@@ -3330,7 +3548,10 @@ fn builtin_ulimit(args: &[String]) -> i32 {
                     rl.rlim_cur = n;
                 }
                 if unsafe { libc::setrlimit(res, &rl) } != 0 {
-                    err(&format!("ulimit: cannot modify limit: {}\n", std::io::Error::last_os_error()));
+                    err(&format!(
+                        "ulimit: cannot modify limit: {}\n",
+                        std::io::Error::last_os_error()
+                    ));
                     status = 1;
                 }
             }
@@ -3422,7 +3643,10 @@ fn builtin_strftime(shell: &mut Shell, mut args: &[String]) -> i32 {
     });
     if let Some(base) = base {
         if !parser::is_ident(base) {
-            err(&format!("strftime: not an identifier: {}\n", target.unwrap_or(base)));
+            err(&format!(
+                "strftime: not an identifier: {}\n",
+                target.unwrap_or(base)
+            ));
             return 1;
         }
     }
@@ -3521,7 +3745,11 @@ fn strftime_value(format: &str, args: &[String], reverse: bool, quiet: bool) -> 
             err(&format!("strftime: {epoch}: invalid argument\n"));
             return None;
         };
-        let seconds = if negative { seconds.wrapping_neg() } else { seconds } as i64;
+        let seconds = if negative {
+            seconds.wrapping_neg()
+        } else {
+            seconds
+        } as i64;
         let nanos = if let Some(arg) = args.get(1) {
             match arg
                 .trim_start_matches(|c: char| c.is_ascii_whitespace())
@@ -3542,7 +3770,9 @@ fn strftime_value(format: &str, args: &[String], reverse: bool, quiet: bool) -> 
     };
     let result = crate::prompt::format_time(format, seconds, nanos);
     if result.is_none() {
-        err(&format!("strftime: unable to format time with '{format}'\n"));
+        err(&format!(
+            "strftime: unable to format time with '{format}'\n"
+        ));
     }
     result
 }

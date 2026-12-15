@@ -78,10 +78,7 @@ impl Shell {
                 Flow::Normal(st) => {
                     self.last_status = st;
                     self.check_pending_trap();
-                    if st != 0
-                        && self.options.errexit
-                        && self.errexit_suppress == 0
-                    {
+                    if st != 0 && self.options.errexit && self.errexit_suppress == 0 {
                         return Flow::Exit(st);
                     }
                 }
@@ -412,8 +409,7 @@ impl Shell {
                 None => true,
                 Some(w) => match w.as_literal() {
                     Some(name) => {
-                        crate::builtins::is_builtin(self, name)
-                            || self.functions.contains_key(name)
+                        crate::builtins::is_builtin(self, name) || self.functions.contains_key(name)
                     }
                     None => false,
                 },
@@ -633,7 +629,12 @@ impl Shell {
                         libc::setpgid(pid, pid);
                     }
                 }
-                let id = self.add_job(pid, vec![pid], "background job".to_string(), JobState::Running);
+                let id = self.add_job(
+                    pid,
+                    vec![pid],
+                    "background job".to_string(),
+                    JobState::Running,
+                );
                 if self.interactive && self.options.monitor {
                     eprintln!("[{id}] {pid}");
                 }
@@ -1100,7 +1101,8 @@ impl Shell {
                 Flow::Normal(sh.last_status)
             }),
             CommandKind::FuncDef { name, body } => {
-                self.functions.insert(name.clone(), std::rc::Rc::new((**body).clone()));
+                self.functions
+                    .insert(name.clone(), std::rc::Rc::new((**body).clone()));
                 Flow::Normal(0)
             }
             CommandKind::Cond(e) => {
@@ -1252,7 +1254,8 @@ impl Shell {
         self.run_external(argv, redirs)
     }
 
-    pub fn call_function(&mut self, name: &str, args: &[String], redirs: &[Redir]) -> Flow {        let body = match self.functions.get(name).cloned() {
+    pub fn call_function(&mut self, name: &str, args: &[String], redirs: &[Redir]) -> Flow {
+        let body = match self.functions.get(name).cloned() {
             Some(b) => b,
             None => return Flow::Normal(127),
         };
@@ -1302,10 +1305,7 @@ impl Shell {
         }
     }
 
-    fn expand_assignment(
-        &mut self,
-        a: &Assignment,
-    ) -> Result<(String, VarValue, bool), String> {
+    fn expand_assignment(&mut self, a: &Assignment) -> Result<(String, VarValue, bool), String> {
         match &a.value {
             AssignmentValue::Word(w) => {
                 // Assignments are not field-split by SH_WORD_SPLIT.
@@ -1319,11 +1319,7 @@ impl Shell {
                 } else {
                     fields.join(" ")
                 };
-                if self
-                    .get_var(&a.name)
-                    .map(|v| v.integer)
-                    .unwrap_or(false)
-                {
+                if self.get_var(&a.name).map(|v| v.integer).unwrap_or(false) {
                     let n = arith::eval_str(self, &joined)?;
                     return Ok((a.name.clone(), VarValue::Scalar(n.to_string()), a.append));
                 }
@@ -1371,7 +1367,9 @@ impl Shell {
                 }
                 let old = oldvar.value;
                 let merged = match (old, value) {
-                    (VarValue::Scalar(a), VarValue::Scalar(b)) => VarValue::Scalar(format!("{a}{b}")),
+                    (VarValue::Scalar(a), VarValue::Scalar(b)) => {
+                        VarValue::Scalar(format!("{a}{b}"))
+                    }
                     (VarValue::Array(mut a), VarValue::Array(b)) => {
                         a.extend(b);
                         VarValue::Array(a)
@@ -1732,7 +1730,12 @@ impl Shell {
         self.run_external_with_path(argv, redirs, false)
     }
 
-    fn run_external_with_path(&mut self, argv: &[String], redirs: &[Redir], default_path: bool) -> Flow {
+    fn run_external_with_path(
+        &mut self,
+        argv: &[String],
+        redirs: &[Redir],
+        default_path: bool,
+    ) -> Flow {
         let name = &argv[0];
         let path = if default_path && !name.contains('/') {
             crate::shell::find_default_command(name)
@@ -1837,11 +1840,13 @@ impl Shell {
                                         ResolvedTarget::Noop
                                     } else {
                                         match &self.coproc {
-                                            Some(c) => ResolvedTarget::Dup(if op == RedirOp::DupIn {
-                                                c.out_fd
-                                            } else {
-                                                c.in_fd
-                                            }),
+                                            Some(c) => {
+                                                ResolvedTarget::Dup(if op == RedirOp::DupIn {
+                                                    c.out_fd
+                                                } else {
+                                                    c.in_fd
+                                                })
+                                            }
                                             None => return Err("no coprocess".into()),
                                         }
                                     }
@@ -1855,10 +1860,7 @@ impl Shell {
                             } else if fields.is_empty() {
                                 ResolvedTarget::Close
                             } else {
-                                return Err(format!(
-                                    "{}: ambiguous redirect",
-                                    w.plain_text()
-                                ));
+                                return Err(format!("{}: ambiguous redirect", w.plain_text()));
                             }
                         }
                         _ => {
@@ -1866,10 +1868,7 @@ impl Shell {
                                 return Err(format!("{}: no match", w.plain_text()));
                             }
                             if fields.len() > 1 {
-                                return Err(format!(
-                                    "{}: ambiguous redirect",
-                                    w.plain_text()
-                                ));
+                                return Err(format!("{}: ambiguous redirect", w.plain_text()));
                             }
                             ResolvedTarget::File(fields.into_iter().next().unwrap())
                         }
@@ -1964,7 +1963,11 @@ impl Shell {
         }
         if reads.len() >= 2 {
             let temp = std::env::temp_dir()
-                .join(format!("rsh-multio-in-{}-{}", std::process::id(), unique_id()))
+                .join(format!(
+                    "rsh-multio-in-{}-{}",
+                    std::process::id(),
+                    unique_id()
+                ))
                 .to_string_lossy()
                 .into_owned();
             let mut content: Vec<u8> = Vec::new();
@@ -2046,9 +2049,7 @@ impl Shell {
             CondExpr::Or(a, b) => self.eval_cond(a) || self.eval_cond(b),
             CondExpr::Not(a) => !self.eval_cond(a),
             CondExpr::Str(w) => {
-                let s = self
-                    .expand_cond_word(w)
-                    .unwrap_or_default();
+                let s = self.expand_cond_word(w).unwrap_or_default();
                 !s.is_empty()
             }
             CondExpr::Unary(op, w) => {
@@ -2114,8 +2115,12 @@ impl Shell {
                             None => false,
                         }
                     }
-                    CondOp::NumEq | CondOp::NumNe | CondOp::NumLt | CondOp::NumGt
-                    | CondOp::NumLe | CondOp::NumGe => {
+                    CondOp::NumEq
+                    | CondOp::NumNe
+                    | CondOp::NumLt
+                    | CondOp::NumGt
+                    | CondOp::NumLe
+                    | CondOp::NumGe => {
                         let rs = self.expand_cond_word(r).unwrap_or_default();
                         let a = arith::eval_str(self, &ls).unwrap_or(0);
                         let b = arith::eval_str(self, &rs).unwrap_or(0);
@@ -2237,15 +2242,18 @@ impl Shell {
             CondUnary::IsSocket => md.map(|m| m.file_type().is_socket()).unwrap_or(false),
             CondUnary::IsSetGid => {
                 use std::os::unix::fs::PermissionsExt;
-                md.map(|m| m.permissions().mode() & 0o2000 != 0).unwrap_or(false)
+                md.map(|m| m.permissions().mode() & 0o2000 != 0)
+                    .unwrap_or(false)
             }
             CondUnary::IsSetUid => {
                 use std::os::unix::fs::PermissionsExt;
-                md.map(|m| m.permissions().mode() & 0o4000 != 0).unwrap_or(false)
+                md.map(|m| m.permissions().mode() & 0o4000 != 0)
+                    .unwrap_or(false)
             }
             CondUnary::IsSticky => {
                 use std::os::unix::fs::PermissionsExt;
-                md.map(|m| m.permissions().mode() & 0o1000 != 0).unwrap_or(false)
+                md.map(|m| m.permissions().mode() & 0o1000 != 0)
+                    .unwrap_or(false)
             }
             CondUnary::IsTerminal => s
                 .parse::<i32>()
@@ -2484,12 +2492,10 @@ impl Shell {
                 let mut out: Vec<u8> = Vec::new();
                 let mut buf = [0u8; 8192];
                 loop {
-                    let n = unsafe {
-                        libc::read(r, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
-                    };
+                    let n =
+                        unsafe { libc::read(r, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
                     if n < 0 {
-                        if std::io::Error::last_os_error().kind()
-                            == std::io::ErrorKind::Interrupted
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
                         {
                             continue;
                         }
@@ -2601,8 +2607,7 @@ fn list_defines_function(list: &List, name: &str) -> bool {
     }
     list.iter().any(|i| {
         i.and_or.first.cmds.iter().any(|c| cmd_defines(c, name))
-            || i
-                .and_or
+            || i.and_or
                 .rest
                 .iter()
                 .any(|(_, p)| p.cmds.iter().any(|c| cmd_defines(c, name)))

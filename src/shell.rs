@@ -475,7 +475,9 @@ pub struct MatcherList {
 impl MatcherList {
     pub fn from_shell(shell: &Shell) -> MatcherList {
         if let Some(m) = &shell.matcher_override {
-            return MatcherList { list: vec![m.clone()] };
+            return MatcherList {
+                list: vec![m.clone()],
+            };
         }
         let mut list = Vec::new();
         for (k, v) in &shell.styles {
@@ -644,7 +646,8 @@ impl Shell {
         }
         if !sh.global.contains_key("HOME") {
             if let Some(h) = std::env::var_os("HOME") {
-                sh.global.insert("HOME".into(), Var::scalar(h.to_string_lossy().into_owned()));
+                sh.global
+                    .insert("HOME".into(), Var::scalar(h.to_string_lossy().into_owned()));
             }
         }
         let cwd = std::env::current_dir()
@@ -682,21 +685,24 @@ impl Shell {
         }
         if !sh.global.contains_key("ZSH_VERSION") {
             if !sh.global.contains_key("fpath") {
-            if let Some(fp) = sh.global.get("FPATH").map(|v| v.value.as_scalar()) {
-                if !fp.is_empty() {
-                    sh.global.insert(
-                        "fpath".into(),
-                        Var {
-                            value: VarValue::Array(fp.split(':').map(|s| s.to_string()).collect()),
-                            ..Default::default()
-                        },
-                    );
+                if let Some(fp) = sh.global.get("FPATH").map(|v| v.value.as_scalar()) {
+                    if !fp.is_empty() {
+                        sh.global.insert(
+                            "fpath".into(),
+                            Var {
+                                value: VarValue::Array(
+                                    fp.split(':').map(|s| s.to_string()).collect(),
+                                ),
+                                ..Default::default()
+                            },
+                        );
+                    }
                 }
             }
+            sh.global.insert("ZSH_VERSION".into(), Var::scalar("5.9"));
         }
-        sh.global.insert("ZSH_VERSION".into(), Var::scalar("5.9"));
-        }
-        sh.global.insert("RSH_VERSION".into(), Var::scalar(env!("CARGO_PKG_VERSION")));
+        sh.global
+            .insert("RSH_VERSION".into(), Var::scalar(env!("CARGO_PKG_VERSION")));
         sh.global.insert("SHLVL".into(), Var::scalar("1"));
         // Seed PRNG.
         let seed = std::time::SystemTime::now()
@@ -746,7 +752,8 @@ impl Shell {
     }
 
     pub fn get_scalar(&self, name: &str) -> Option<String> {
-        self.get_var(name).map(|v| v.current_value(self).as_scalar())
+        self.get_var(name)
+            .map(|v| v.current_value(self).as_scalar())
     }
 
     pub fn get_str(&self, name: &str) -> String {
@@ -953,7 +960,11 @@ impl Shell {
     }
 
     pub fn pop_scope(&mut self) {
-        if self.scopes.pop().is_some_and(|scope| scope.contains_key("PATH")) {
+        if self
+            .scopes
+            .pop()
+            .is_some_and(|scope| scope.contains_key("PATH"))
+        {
             self.env_cache = None;
             self.invalidate_path();
         }
@@ -973,8 +984,10 @@ impl Shell {
     }
 
     pub fn push_positional(&mut self, args: Vec<String>, arg0: String) {
-        self.positional_stack
-            .push((std::mem::take(&mut self.positional), std::mem::replace(&mut self.arg0, arg0)));
+        self.positional_stack.push((
+            std::mem::take(&mut self.positional),
+            std::mem::replace(&mut self.arg0, arg0),
+        ));
         self.positional = args;
     }
 
@@ -1475,13 +1488,56 @@ pub(crate) fn find_default_command(name: &str) -> Option<PathBuf> {
 }
 
 pub const OPTION_NAMES: &[&str] = &[
-    "aliases", "allexport", "appendcreate", "autocd", "autopushd", "bg_nice",
-    "braceexpand", "caseglob", "cdablevars", "chaselinks", "clobber", "correct",
-    "equals", "errexit", "exec", "extendedglob", "extendedhistory", "functionargzero",
-    "globassign", "globdots", "globsubst", "hashcmds", "histexpand", "histignordups", "histverify",
-    "ignorebraces", "interactive", "interactivecomments", "ksharrays", "login",
-    "magicequalsubst", "monitor", "multibyte", "multios", "nomatch", "nounset",
-    "nullglob", "pipefail", "posixbuiltins", "promptcr", "promptpercent", "promptsp", "promptsubst",
-    "pushdtohome", "pushdsilent", "rcquotes", "rcexpandparam", "rcs", "sharehistory", "shwordsplit",
-    "singlecommand", "xtrace",
+    "aliases",
+    "allexport",
+    "appendcreate",
+    "autocd",
+    "autopushd",
+    "bg_nice",
+    "braceexpand",
+    "caseglob",
+    "cdablevars",
+    "chaselinks",
+    "clobber",
+    "correct",
+    "equals",
+    "errexit",
+    "exec",
+    "extendedglob",
+    "extendedhistory",
+    "functionargzero",
+    "globassign",
+    "globdots",
+    "globsubst",
+    "hashcmds",
+    "histexpand",
+    "histignordups",
+    "histverify",
+    "ignorebraces",
+    "interactive",
+    "interactivecomments",
+    "ksharrays",
+    "login",
+    "magicequalsubst",
+    "monitor",
+    "multibyte",
+    "multios",
+    "nomatch",
+    "nounset",
+    "nullglob",
+    "pipefail",
+    "posixbuiltins",
+    "promptcr",
+    "promptpercent",
+    "promptsp",
+    "promptsubst",
+    "pushdtohome",
+    "pushdsilent",
+    "rcquotes",
+    "rcexpandparam",
+    "rcs",
+    "sharehistory",
+    "shwordsplit",
+    "singlecommand",
+    "xtrace",
 ];

@@ -40,7 +40,10 @@ impl Shell {
         parameter: ModuleParameter,
         enabled: bool,
     ) -> i32 {
-        let registered = self.global.get(name).is_some_and(|var| var.module_parameter == Some(parameter));
+        let registered = self
+            .global
+            .get(name)
+            .is_some_and(|var| var.module_parameter == Some(parameter));
         if registered == enabled {
             return 0;
         }
@@ -50,7 +53,9 @@ impl Shell {
             return 0;
         }
         if self.var_exists(name) {
-            crate::builtins::err(&format!("{module}: can't add parameter {name}: parameter already exists\n"));
+            crate::builtins::err(&format!(
+                "{module}: can't add parameter {name}: parameter already exists\n"
+            ));
             return 2;
         }
         let value = match parameter {

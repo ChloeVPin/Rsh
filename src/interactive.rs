@@ -93,7 +93,8 @@ fn read_char_with(first: u8, mut next: impl FnMut() -> Option<u8>) -> Option<cha
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Key {    Char(char),
+pub enum Key {
+    Char(char),
     Enter,
     Backspace,
     Tab,
@@ -561,12 +562,24 @@ fn keymap_strings(
     }
 }
 
-fn keymap_widget_binding(shell: &Shell, m: crate::shell::KeymapRef, bytes: &[u8]) -> Option<String> {
-    keymap_widgets(shell, m).and_then(|keys| keys.get(bytes)).cloned()
+fn keymap_widget_binding(
+    shell: &Shell,
+    m: crate::shell::KeymapRef,
+    bytes: &[u8],
+) -> Option<String> {
+    keymap_widgets(shell, m)
+        .and_then(|keys| keys.get(bytes))
+        .cloned()
 }
 
-fn keymap_string_binding(shell: &Shell, m: crate::shell::KeymapRef, bytes: &[u8]) -> Option<String> {
-    keymap_strings(shell, m).and_then(|keys| keys.get(bytes)).cloned()
+fn keymap_string_binding(
+    shell: &Shell,
+    m: crate::shell::KeymapRef,
+    bytes: &[u8],
+) -> Option<String> {
+    keymap_strings(shell, m)
+        .and_then(|keys| keys.get(bytes))
+        .cloned()
 }
 
 fn keymap_default_widget(m: crate::shell::KeymapRef, bytes: &[u8]) -> Option<&'static str> {
@@ -576,9 +589,7 @@ fn keymap_default_widget(m: crate::shell::KeymapRef, bytes: &[u8]) -> Option<&'s
     }
 }
 
-fn keymap_sequences(
-    m: crate::shell::KeymapRef,
-) -> &'static [(&'static [u8], &'static str)] {
+fn keymap_sequences(m: crate::shell::KeymapRef) -> &'static [(&'static [u8], &'static str)] {
     match m {
         crate::shell::KeymapRef::Standard(s) => s.sequences(),
         crate::shell::KeymapRef::Extra(_) => &[],
@@ -599,7 +610,11 @@ pub(crate) enum Keymap {
 
 impl Keymap {
     pub(crate) fn main(shell: &Shell) -> Self {
-        if shell.vi_mode { Self::ViInsert } else { Self::Emacs }
+        if shell.vi_mode {
+            Self::ViInsert
+        } else {
+            Self::Emacs
+        }
     }
 
     pub(crate) fn name(self) -> &'static str {
@@ -640,15 +655,29 @@ impl Keymap {
             b"\x0c" => "clear-screen",
             b"\x1b[A" | b"\x1bOA" => "up-line-or-history",
             b"\x1b[B" | b"\x1bOB" => "down-line-or-history",
-            b"\x1b[C" | b"\x1bOC" => if vi { "vi-forward-char" } else { "forward-char" },
-            b"\x1b[D" | b"\x1bOD" => if vi { "vi-backward-char" } else { "backward-char" },
+            b"\x1b[C" | b"\x1bOC" => {
+                if vi {
+                    "vi-forward-char"
+                } else {
+                    "forward-char"
+                }
+            }
+            b"\x1b[D" | b"\x1bOD" => {
+                if vi {
+                    "vi-backward-char"
+                } else {
+                    "backward-char"
+                }
+            }
             b"\x1b[200~" => "bracketed-paste",
-            _ => return match self {
-                Self::Emacs => emacs_widget(bytes),
-                Self::ViCommand => vi_command_widget(bytes),
-                Self::ViInsert => vi_insert_widget(bytes),
-                _ => None,
-            },
+            _ => {
+                return match self {
+                    Self::Emacs => emacs_widget(bytes),
+                    Self::ViCommand => vi_command_widget(bytes),
+                    Self::ViInsert => vi_insert_widget(bytes),
+                    _ => None,
+                }
+            }
         })
     }
 }
@@ -664,19 +693,32 @@ fn safe_widget(bytes: &[u8]) -> Option<&'static str> {
 }
 
 const EMACS_SEQUENCES: &[(&[u8], &str)] = &[
-    (b"\x18\x02", "vi-match-bracket"), (b"\x18\x06", "vi-find-next-char"),
-    (b"\x18\n", "vi-join"), (b"\x18\x0b", "kill-buffer"), (b"\x18\x0e", "infer-next-history"),
-    (b"\x18\x0f", "overwrite-mode"), (b"\x18\x15", "undo"), (b"\x18\x16", "vi-cmd-mode"),
-    (b"\x18\x18", "exchange-point-and-mark"), (b"\x18*", "expand-word"),
-    (b"\x18=", "what-cursor-position"), (b"\x18G", "list-expand"), (b"\x18g", "list-expand"),
+    (b"\x18\x02", "vi-match-bracket"),
+    (b"\x18\x06", "vi-find-next-char"),
+    (b"\x18\n", "vi-join"),
+    (b"\x18\x0b", "kill-buffer"),
+    (b"\x18\x0e", "infer-next-history"),
+    (b"\x18\x0f", "overwrite-mode"),
+    (b"\x18\x15", "undo"),
+    (b"\x18\x16", "vi-cmd-mode"),
+    (b"\x18\x18", "exchange-point-and-mark"),
+    (b"\x18*", "expand-word"),
+    (b"\x18=", "what-cursor-position"),
+    (b"\x18G", "list-expand"),
+    (b"\x18g", "list-expand"),
     (b"\x18r", "history-incremental-search-backward"),
-    (b"\x18s", "history-incremental-search-forward"), (b"\x18u", "undo"),
+    (b"\x18s", "history-incremental-search-forward"),
+    (b"\x18u", "undo"),
 ];
 
 const VI_COMMAND_SEQUENCES: &[(&[u8], &str)] = &[
-    (b"gg", "beginning-of-buffer-or-history"), (b"ga", "what-cursor-position"),
-    (b"gE", "vi-backward-blank-word-end"), (b"ge", "vi-backward-word-end"),
-    (b"gU", "vi-up-case"), (b"gu", "vi-down-case"), (b"g~", "vi-oper-swap-case"),
+    (b"gg", "beginning-of-buffer-or-history"),
+    (b"ga", "what-cursor-position"),
+    (b"gE", "vi-backward-blank-word-end"),
+    (b"ge", "vi-backward-word-end"),
+    (b"gU", "vi-up-case"),
+    (b"gu", "vi-down-case"),
+    (b"g~", "vi-oper-swap-case"),
 ];
 
 /// The `command` keymap reads a widget name; it overrides a few main keys.
@@ -1104,10 +1146,11 @@ impl<'a> Editor<'a> {
         let key = match std::fs::symlink_metadata(crate::shell::string_to_os(path)) {
             Ok(md) if md.file_type().is_symlink() => "ln",
             Ok(md) if md.is_dir() => "di",
-            Ok(md) if {
-                use std::os::unix::fs::PermissionsExt;
-                md.permissions().mode() & 0o111 != 0 && md.is_file()
-            } =>
+            Ok(md)
+                if {
+                    use std::os::unix::fs::PermissionsExt;
+                    md.permissions().mode() & 0o111 != 0 && md.is_file()
+                } =>
             {
                 "ex"
             }
@@ -1222,29 +1265,32 @@ impl<'a> Editor<'a> {
             })?;
             let decoded_len = bytes.len();
             let maps = self.keymap_chain();
-            let resolve = |bytes: &[u8], shell: &Shell| -> Option<(Option<String>, Option<String>, bool)> {
-                // A local keymap entry (even a default one) hides the same
-                // sequence in the keymap it falls back to.
-                for m in &maps {
-                    if let Some(text) = keymap_string_binding(shell, *m, bytes) {
-                        return Some((None, Some(text), true));
+            let resolve =
+                |bytes: &[u8], shell: &Shell| -> Option<(Option<String>, Option<String>, bool)> {
+                    // A local keymap entry (even a default one) hides the same
+                    // sequence in the keymap it falls back to.
+                    for m in &maps {
+                        if let Some(text) = keymap_string_binding(shell, *m, bytes) {
+                            return Some((None, Some(text), true));
+                        }
+                        if let Some(widget) = keymap_widget_binding(shell, *m, bytes) {
+                            return Some((Some(widget), None, true));
+                        }
+                        if let Some(widget) = keymap_default_widget(*m, bytes) {
+                            return Some((Some(widget.to_string()), None, false));
+                        }
                     }
-                    if let Some(widget) = keymap_widget_binding(shell, *m, bytes) {
-                        return Some((Some(widget), None, true));
-                    }
-                    if let Some(widget) = keymap_default_widget(*m, bytes) {
-                        return Some((Some(widget.to_string()), None, false));
-                    }
-                }
-                None
-            };
+                    None
+                };
             let matched = |bytes: &[u8], shell: &Shell| resolve(bytes, shell).is_some();
             let has_longer = |bytes: &[u8], shell: &Shell| {
                 let extends = |seq: &[u8]| seq.len() > bytes.len() && seq.starts_with(bytes);
                 maps.iter().any(|m| {
                     keymap_sequences(*m).iter().any(|(seq, _)| extends(seq))
-                        || keymap_widgets(shell, *m).is_some_and(|keys| keys.keys().any(|seq| extends(seq)))
-                        || keymap_strings(shell, *m).is_some_and(|keys| keys.keys().any(|seq| extends(seq)))
+                        || keymap_widgets(shell, *m)
+                            .is_some_and(|keys| keys.keys().any(|seq| extends(seq)))
+                        || keymap_strings(shell, *m)
+                            .is_some_and(|keys| keys.keys().any(|seq| extends(seq)))
                 })
             };
             let mut longest = matched(&bytes, self.shell).then_some(bytes.len());
@@ -1314,7 +1360,13 @@ impl<'a> Editor<'a> {
                     key = Key::Unknown;
                 }
             }
-            return Some(KeyInput { key, bytes, widget, text: None, mapped });
+            return Some(KeyInput {
+                key,
+                bytes,
+                widget,
+                text: None,
+                mapped,
+            });
         }
     }
 
@@ -1431,7 +1483,11 @@ impl<'a> Editor<'a> {
     }
 
     fn accept_and_menu_complete(&mut self) {
-        if !self.menu.as_ref().is_some_and(|menu| menu.selected.is_some()) {
+        if !self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.selected.is_some())
+        {
             write_all("\x07");
             return;
         }
@@ -1555,12 +1611,18 @@ impl<'a> Editor<'a> {
         {
             let sc = self.shell.scopes.last_mut().unwrap();
             sc.insert("BUFFER".into(), crate::shell::Var::scalar(buffer.clone()));
-            sc.insert("CURSOR".into(), crate::shell::Var::scalar(self.cursor.to_string()));
+            sc.insert(
+                "CURSOR".into(),
+                crate::shell::Var::scalar(self.cursor.to_string()),
+            );
             sc.insert("LBUFFER".into(), crate::shell::Var::scalar(lbuffer.clone()));
             sc.insert("RBUFFER".into(), crate::shell::Var::scalar(rbuffer.clone()));
             sc.insert("WIDGET".into(), crate::shell::Var::scalar(widget));
             sc.insert("LASTWIDGET".into(), crate::shell::Var::scalar(widget));
-            sc.insert("KEYS".into(), crate::shell::Var::scalar(self.current_key.clone()));
+            sc.insert(
+                "KEYS".into(),
+                crate::shell::Var::scalar(self.current_key.clone()),
+            );
             sc.insert(
                 "NUMERIC".into(),
                 crate::shell::Var::scalar(self.arg.map(|n| n.to_string()).unwrap_or_default()),
@@ -1582,11 +1644,7 @@ impl<'a> Editor<'a> {
         }
         let _ = self.shell.call_function(func, &[], &[]);
         let mut new_buffer = self.shell.get_str("BUFFER");
-        let mut new_cursor: usize = self
-            .shell
-            .get_str("CURSOR")
-            .parse()
-            .unwrap_or(self.cursor);
+        let mut new_cursor: usize = self.shell.get_str("CURSOR").parse().unwrap_or(self.cursor);
         let new_l = self.shell.get_str("LBUFFER");
         let new_r = self.shell.get_str("RBUFFER");
         if new_buffer == buffer && (new_l != lbuffer || new_r != rbuffer) {
@@ -1854,9 +1912,23 @@ impl<'a> Editor<'a> {
         }
         let c = self.buf[i];
         let (target, dir): (char, i64) = if open.contains(c) {
-            (match c { '(' => ')', '[' => ']', _ => '}' }, 1)
+            (
+                match c {
+                    '(' => ')',
+                    '[' => ']',
+                    _ => '}',
+                },
+                1,
+            )
         } else {
-            (match c { ')' => '(', ']' => '[', _ => '{' }, -1)
+            (
+                match c {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                },
+                -1,
+            )
         };
         let mut depth = 0i32;
         let mut j = i as i64;
@@ -2087,10 +2159,11 @@ impl<'a> Editor<'a> {
         // Like zsh, start from the text already on the line.
         let mut query: String = self.buf[..self.cursor].iter().collect();
         let mut from = self.shell.history.len();
-        let mut current: Option<String> = self.find_history(&query, from, pattern_mode).map(|(i, l)| {
-            from = i;
-            l
-        });
+        let mut current: Option<String> =
+            self.find_history(&query, from, pattern_mode).map(|(i, l)| {
+                from = i;
+                l
+            });
         loop {
             let shown = current.clone().unwrap_or_default();
             write_all(&format!("\r\x1b[K(reverse-i-search)`{query}': {shown}"));
@@ -2896,8 +2969,10 @@ fn vi_command_key(ed: &mut Editor, key: Key) -> bool {
                 ed.vi_command = false;
                 return false;
             }
-            Key::Char('h' | 'l' | 'w' | 'b' | 'e' | '0' | '$' | '^' | 'j' | 'k' | 'f' | 't'
-                | 'F' | 'T' | 'g' | '%' | ';' | ',')
+            Key::Char(
+                'h' | 'l' | 'w' | 'b' | 'e' | '0' | '$' | '^' | 'j' | 'k' | 'f' | 't' | 'F' | 'T'
+                | 'g' | '%' | ';' | ',',
+            )
             | Key::SelectInWord
             | Key::SelectAWord
             | Key::SelectInBlankWord
@@ -2923,9 +2998,7 @@ fn vi_command_key(ed: &mut Editor, key: Key) -> bool {
         }
         Key::Char('0') => ed.cursor = 0,
         Key::Char('$') => ed.cursor = ed.buf.len().saturating_sub(1),
-        Key::Char('^') => {
-            ed.cursor = ed.buf.iter().position(|c| !c.is_whitespace()).unwrap_or(0)
-        }
+        Key::Char('^') => ed.cursor = ed.buf.iter().position(|c| !c.is_whitespace()).unwrap_or(0),
         Key::Char('w') => {
             for _ in 0..count {
                 ed.cursor = word_forward_from(&ed.buf, ed.cursor);
@@ -3002,8 +3075,15 @@ fn vi_command_key(ed: &mut Editor, key: Key) -> bool {
         }
         Key::Char('j') => ed.history_move(false),
         Key::Char('k') => ed.history_move(true),
-        Key::Char('d') | Key::Char('c') | Key::Char('y') | Key::Char('r') | Key::Char('f')
-        | Key::Char('t') | Key::Char('F') | Key::Char('T') | Key::Char('g') => {
+        Key::Char('d')
+        | Key::Char('c')
+        | Key::Char('y')
+        | Key::Char('r')
+        | Key::Char('f')
+        | Key::Char('t')
+        | Key::Char('F')
+        | Key::Char('T')
+        | Key::Char('g') => {
             if let Key::Char(ch) = key {
                 ed.vi_pending = Some(ch);
             }
@@ -3150,11 +3230,7 @@ pub fn command_candidates(prefix: &str, shell: &mut Shell) -> Vec<String> {
     out
 }
 
-fn read_line_edited(
-    shell: &mut Shell,
-    prompt: &str,
-    initial: Option<String>,
-) -> Option<String> {
+fn read_line_edited(shell: &mut Shell, prompt: &str, initial: Option<String>) -> Option<String> {
     let ps2_raw = shell.get_str("PS2");
     let ps2 = crate::prompt::expand_prompt(shell, &ps2_raw, false);
     let mut ed = Editor::new(shell);
@@ -3174,45 +3250,48 @@ fn read_line_edited(
             }
         };
         if mapped {
-        if let Some(widget) = widget {
-            if let Some(func) = ed.shell.zle_widgets.get(&widget).cloned() {
-                ed.current_key = key_name(&key);
-                ed.call_widget(&widget, &func);
-                // A widget run in operator-pending mode completes the operator.
-                ed.vi_pending = None;
-                if let Some(km) = ed.shell.zle_keymap_request.take() {
-                    match km.as_str() {
-                        "vicmd" => {
-                            ed.shell.vi_mode = true;
-                            ed.vi_command = true;
-                        }
-                        "viins" => {
-                            ed.shell.vi_mode = true;
-                            ed.vi_command = false;
-                        }
-                        "emacs" => {
-                            ed.shell.vi_mode = false;
-                            ed.vi_command = false;
-                        }
-                        _ => {
-                            if ed.shell.keymap_names.contains_key(&km) {
-                                ed.keymap_override = Some(km);
+            if let Some(widget) = widget {
+                if let Some(func) = ed.shell.zle_widgets.get(&widget).cloned() {
+                    ed.current_key = key_name(&key);
+                    ed.call_widget(&widget, &func);
+                    // A widget run in operator-pending mode completes the operator.
+                    ed.vi_pending = None;
+                    if let Some(km) = ed.shell.zle_keymap_request.take() {
+                        match km.as_str() {
+                            "vicmd" => {
+                                ed.shell.vi_mode = true;
+                                ed.vi_command = true;
+                            }
+                            "viins" => {
+                                ed.shell.vi_mode = true;
+                                ed.vi_command = false;
+                            }
+                            "emacs" => {
+                                ed.shell.vi_mode = false;
+                                ed.vi_command = false;
+                            }
+                            _ => {
+                                if ed.shell.keymap_names.contains_key(&km) {
+                                    ed.keymap_override = Some(km);
+                                }
                             }
                         }
                     }
+                    if ed.shell.comp_call_requested {
+                        ed.shell.comp_call_requested = false;
+                        ed.complete(prompt, pw);
+                    }
+                    ed.redraw(prompt, pw);
+                    continue;
                 }
-                if ed.shell.comp_call_requested {
-                    ed.shell.comp_call_requested = false;
-                    ed.complete(prompt, pw);
-                }
-                ed.redraw(prompt, pw);
-                continue;
             }
-        }
         }
         if !matches!(
             key,
-            Key::Tab | Key::MenuComplete | Key::ReverseMenuComplete | Key::AcceptAndMenuComplete
+            Key::Tab
+                | Key::MenuComplete
+                | Key::ReverseMenuComplete
+                | Key::AcceptAndMenuComplete
                 | Key::MenuSelect
         ) && !(ed.menu_select && matches!(key, Key::Up | Key::Left | Key::Down | Key::Right))
         {
@@ -3658,8 +3737,12 @@ fn read_line_edited(
                 write_all("\n");
             }
             Key::DescribeKeyBriefly => ed.describe_key_briefly(),
-            Key::SelectInWord | Key::SelectAWord | Key::SelectInBlankWord | Key::SelectABlankWord
-            | Key::SelectInShellWord | Key::SelectAShellWord => {
+            Key::SelectInWord
+            | Key::SelectAWord
+            | Key::SelectInBlankWord
+            | Key::SelectABlankWord
+            | Key::SelectInShellWord
+            | Key::SelectAShellWord => {
                 if ed.vi_visual {
                     let (start, end) = match key {
                         Key::SelectInWord => inner_word_range(&ed.buf, ed.cursor),
@@ -3704,7 +3787,11 @@ fn hist_event(shell: &Shell, spec: &str) -> Option<String> {
         "$" => hist_words(last).last().cloned(),
         "*" => {
             let w = hist_words(last);
-            Some(if w.len() > 1 { w[1..].join(" ") } else { String::new() })
+            Some(if w.len() > 1 {
+                w[1..].join(" ")
+            } else {
+                String::new()
+            })
         }
         "^" => hist_words(last).get(1).cloned(),
         _ => {
@@ -3807,7 +3894,11 @@ fn apply_mods(mut s: String, mods: &str) -> String {
             '$' => s = hist_words(&s).last().cloned().unwrap_or_default(),
             '*' => {
                 let w = hist_words(&s);
-                s = if w.len() > 1 { w[1..].join(" ") } else { String::new() };
+                s = if w.len() > 1 {
+                    w[1..].join(" ")
+                } else {
+                    String::new()
+                };
             }
             'g' => {
                 if chars.peek() == Some(&'s') {
@@ -3995,16 +4086,14 @@ pub fn hist_expand(shell: &Shell, line: &str) -> Option<String> {
     Some(out)
 }
 
-fn load_history(shell: &mut Shell) {    let path = shell.get_str("HISTFILE");
+fn load_history(shell: &mut Shell) {
+    let path = shell.get_str("HISTFILE");
     if path.is_empty() {
         return;
     }
     if let Ok(bytes) = std::fs::read(crate::shell::string_to_os(&path)) {
         let content = crate::shell::bytes_to_string(&bytes);
-        let max: usize = shell
-            .get_str("HISTSIZE")
-            .parse()
-            .unwrap_or(10000);
+        let max: usize = shell.get_str("HISTSIZE").parse().unwrap_or(10000);
         for line in content.lines() {
             shell.history.push(line.to_string());
         }
@@ -4227,7 +4316,10 @@ mod tests {
         assert_eq!(hist_expand(&s, "!$:t").unwrap(), "file.txt");
         assert_eq!(hist_expand(&s, "!$:r").unwrap(), "/tmp/file");
         assert_eq!(hist_expand(&s, "!$:e").unwrap(), "txt");
-        assert_eq!(hist_expand(&s, "!$:s/file/thing/").unwrap(), "/tmp/thing.txt");
+        assert_eq!(
+            hist_expand(&s, "!$:s/file/thing/").unwrap(),
+            "/tmp/thing.txt"
+        );
     }
 
     #[test]

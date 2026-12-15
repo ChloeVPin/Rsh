@@ -11,7 +11,8 @@ pub fn expand_prompt(shell: &mut Shell, fmt: &str, _for_print: bool) -> String {
     if shell.options.prompt_subst && s.contains('$') {
         // PROMPT_SUBST: parameter/command/arithmetic expansion on the result.
         if let Ok(w) = crate::lexer::lex_fragment(&s) {
-            if let Ok(fields) = crate::expand::expand_word(shell, &w, crate::expand::Context::NoGlob)
+            if let Ok(fields) =
+                crate::expand::expand_word(shell, &w, crate::expand::Context::NoGlob)
             {
                 return fields.join(" ");
             }
@@ -23,7 +24,10 @@ pub fn expand_prompt(shell: &mut Shell, fmt: &str, _for_print: bool) -> String {
 fn home_abbrev(path: &str, home: &str) -> String {
     if !home.is_empty() && path == home {
         "~".to_string()
-    } else if !home.is_empty() && path.starts_with(home) && path.as_bytes().get(home.len()) == Some(&b'/') {
+    } else if !home.is_empty()
+        && path.starts_with(home)
+        && path.as_bytes().get(home.len()) == Some(&b'/')
+    {
         format!("~{}", &path[home.len()..])
     } else {
         path.to_string()
@@ -69,7 +73,11 @@ fn expand_percent(shell: &mut Shell, fmt: &str) -> String {
                 let base = pwd.rsplit('/').find(|s| !s.is_empty()).unwrap_or("/");
                 out.push_str(base);
             }
-            '#' => out.push(if unsafe { libc::geteuid() } == 0 { '#' } else { '%' }),
+            '#' => out.push(if unsafe { libc::geteuid() } == 0 {
+                '#'
+            } else {
+                '%'
+            }),
             '?' => out.push_str(&shell.last_status.to_string()),
             'h' | '!' => out.push_str(&(shell.history.len() + 1).to_string()),
             'L' => out.push_str(&shell.get_str("SHLVL")),
@@ -320,9 +328,7 @@ pub(crate) fn format_time(fmt: &str, t: i64, nanos: u32) -> Option<String> {
     let format = std::ffi::CString::new(format).ok()?;
     let mut out = vec![0u8; 256.max(format.as_bytes().len() + 1)];
     for _ in 0..8 {
-        let n = unsafe {
-            libc::strftime(out.as_mut_ptr().cast(), out.len(), format.as_ptr(), &tm)
-        };
+        let n = unsafe { libc::strftime(out.as_mut_ptr().cast(), out.len(), format.as_ptr(), &tm) };
         if n != 0 {
             return Some(crate::shell::bytes_to_string(&out[1..n]));
         }

@@ -317,7 +317,13 @@ impl Shell {
                 return 1;
             }
             let els = stat_elements_raw(&st, "", string_mode);
-            return self.emit_stat(&els, element.as_deref(), array.as_deref(), hash.as_deref(), "");
+            return self.emit_stat(
+                &els,
+                element.as_deref(),
+                array.as_deref(),
+                hash.as_deref(),
+                "",
+            );
         }
         if files.is_empty() {
             crate::builtins::err("stat: file argument expected\n");
@@ -558,7 +564,12 @@ impl Shell {
                 let mut storage: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
                 let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
                 unsafe {
-                    if libc::getsockname(fd, &mut storage as *mut _ as *mut libc::sockaddr, &mut len) == 0 {
+                    if libc::getsockname(
+                        fd,
+                        &mut storage as *mut _ as *mut libc::sockaddr,
+                        &mut len,
+                    ) == 0
+                    {
                         let (h, p) = sockaddr_parts(&storage);
                         local = h;
                         lport = p;
@@ -613,11 +624,7 @@ impl Shell {
                 let mut storage: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
                 let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
                 let newfd = unsafe {
-                    libc::accept(
-                        lfd,
-                        &mut storage as *mut _ as *mut libc::sockaddr,
-                        &mut len,
-                    )
+                    libc::accept(lfd, &mut storage as *mut _ as *mut libc::sockaddr, &mut len)
                 };
                 if newfd < 0 {
                     crate::builtins::err(&format!(
@@ -633,7 +640,9 @@ impl Shell {
                 let mut ls: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
                 let mut llen = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
                 unsafe {
-                    if libc::getsockname(fd, &mut ls as *mut _ as *mut libc::sockaddr, &mut llen) == 0 {
+                    if libc::getsockname(fd, &mut ls as *mut _ as *mut libc::sockaddr, &mut llen)
+                        == 0
+                    {
                         let (h, p) = sockaddr_parts(&ls);
                         lh = h;
                         lp = p;
@@ -815,7 +824,8 @@ impl Shell {
                         return 1;
                     }
                 }
-                let newfd = unsafe { libc::accept(lfd, std::ptr::null_mut(), std::ptr::null_mut()) };
+                let newfd =
+                    unsafe { libc::accept(lfd, std::ptr::null_mut(), std::ptr::null_mut()) };
                 if newfd < 0 {
                     crate::builtins::err(&format!(
                         "zsocket: accept: {}\n",
@@ -864,7 +874,9 @@ impl Shell {
                 if fd < 0 {
                     return 1;
                 }
-                if unsafe { libc::connect(fd, &addr as *const _ as *const libc::sockaddr, len) } != 0 {
+                if unsafe { libc::connect(fd, &addr as *const _ as *const libc::sockaddr, len) }
+                    != 0
+                {
                     crate::builtins::err(&format!(
                         "zsocket: {}: {}\n",
                         path,
@@ -956,7 +968,9 @@ impl Shell {
                 err("zmodload: -u cannot be combined with -F\n");
                 return 1;
             }
-            if options.target.is_some() && (!(options.list || options.commands) || operands.is_empty()) {
+            if options.target.is_some()
+                && (!(options.list || options.commands) || operands.is_empty())
+            {
                 err("zmodload: -P requires a module name and -l or -L\n");
                 return 1;
             }
@@ -972,7 +986,9 @@ impl Shell {
                     }
                     return module.configure(self, rest, &options);
                 }
-                err(&format!("zmodload: feature selection is unavailable for {name}\n"));
+                err(&format!(
+                    "zmodload: feature selection is unavailable for {name}\n"
+                ));
                 return 1;
             }
             if !options.commands {
@@ -998,7 +1014,9 @@ impl Shell {
         if options.autoload {
             return 0;
         }
-        if options.list || options.target.is_some() || options.patterns
+        if options.list
+            || options.target.is_some()
+            || options.patterns
             || (options.exists && (unload || options.commands || ignore || silent))
         {
             err("zmodload: incompatible options\n");
@@ -1009,7 +1027,9 @@ impl Shell {
             let mut names: Vec<_> = self.loaded_modules.iter().copied().collect();
             if aliases && options.exists {
                 names.extend(self.module_aliases.keys().filter_map(|name| {
-                    self.loaded_modules.contains(self.resolve_module_name(name)).then_some(name.as_str())
+                    self.loaded_modules
+                        .contains(self.resolve_module_name(name))
+                        .then_some(name.as_str())
                 }));
                 names.sort_unstable();
             }
@@ -1019,7 +1039,11 @@ impl Shell {
             return 0;
         }
         if options.exists {
-            return i32::from(operands.iter().any(|name| !self.loaded_modules.contains(self.resolve_module_name(name))));
+            return i32::from(
+                operands
+                    .iter()
+                    .any(|name| !self.loaded_modules.contains(self.resolve_module_name(name))),
+            );
         }
         if unload && operands.is_empty() {
             err("zmodload: module name required\n");
@@ -1056,7 +1080,9 @@ impl Shell {
                 }
             } else {
                 if !silent {
-                    err(&format!("zsh: failed to load module `{name}': module not found\n"));
+                    err(&format!(
+                        "zsh: failed to load module `{name}': module not found\n"
+                    ));
                 }
                 status = status.max(1);
             }
@@ -1092,9 +1118,11 @@ impl Shell {
             return 0;
         }
         for spec in args {
-            let (name, target) = spec.split_once('=')
+            let (name, target) = spec
+                .split_once('=')
                 .map_or((spec.as_str(), None), |(name, target)| (name, Some(target)));
-            let real_module = self.loaded_modules.contains(name) || self.module_autoloads.contains_key(name);
+            let real_module =
+                self.loaded_modules.contains(name) || self.module_autoloads.contains_key(name);
             if !module_name_ok(name) {
                 err(&format!("zmodload: invalid module name `{name}'\n"));
                 return 1;
@@ -1105,7 +1133,9 @@ impl Shell {
             }
             if remove {
                 if target.is_some() {
-                    err(&format!("zmodload: bad syntax for removing module alias: {name}\n"));
+                    err(&format!(
+                        "zmodload: bad syntax for removing module alias: {name}\n"
+                    ));
                     return 1;
                 }
                 if self.module_aliases.remove(name).is_some() {
@@ -1119,12 +1149,15 @@ impl Shell {
                 let mut next = Some(target);
                 while let Some(link) = next {
                     if link == name {
-                        err(&format!("zmodload: module alias would refer to itself: {name}\n"));
+                        err(&format!(
+                            "zmodload: module alias would refer to itself: {name}\n"
+                        ));
                         return 1;
                     }
                     next = self.module_aliases.get(link).map(String::as_str);
                 }
-                self.module_aliases.insert(name.to_owned(), target.to_owned());
+                self.module_aliases
+                    .insert(name.to_owned(), target.to_owned());
                 continue;
             } else if let Some(target) = self.module_aliases.get(name) {
                 print_alias(name, target);
@@ -1195,10 +1228,7 @@ impl Shell {
             _ => return,
         };
         let now = unsafe { libc::time(std::ptr::null_mut()) } as i64;
-        let interval: i64 = self
-            .get_str("LOGCHECK")
-            .parse()
-            .unwrap_or(60);
+        let interval: i64 = self.get_str("LOGCHECK").parse().unwrap_or(60);
         if self.watch_seen.is_some() && now - self.last_watch_check < interval {
             return;
         }
@@ -1341,9 +1371,19 @@ impl Shell {
             return 1;
         }
         let mut master: libc::c_int = -1;
-        let pid = unsafe { libc::forkpty(&mut master, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        let pid = unsafe {
+            libc::forkpty(
+                &mut master,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
         if pid < 0 {
-            crate::builtins::err(&format!("zpty: forkpty failed: {}\n", std::io::Error::last_os_error()));
+            crate::builtins::err(&format!(
+                "zpty: forkpty failed: {}\n",
+                std::io::Error::last_os_error()
+            ));
             return 1;
         }
         if pid == 0 {
@@ -1372,7 +1412,14 @@ impl Shell {
             }
         }
         self.set_scalar("REPLY", master.to_string());
-        self.ptys.push((name, crate::shell::Pty { master, pid, nonblocking }));
+        self.ptys.push((
+            name,
+            crate::shell::Pty {
+                master,
+                pid,
+                nonblocking,
+            },
+        ));
         0
     }
 
@@ -1406,7 +1453,8 @@ impl Shell {
             let mut all = Vec::new();
             let mut chunk = [0u8; 4096];
             loop {
-                let n = unsafe { libc::read(0, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
+                let n =
+                    unsafe { libc::read(0, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
                 if n <= 0 {
                     break;
                 }
@@ -1417,7 +1465,11 @@ impl Shell {
         let mut off = 0;
         while off < data.len() {
             let n = unsafe {
-                libc::write(master, data[off..].as_ptr() as *const libc::c_void, data.len() - off)
+                libc::write(
+                    master,
+                    data[off..].as_ptr() as *const libc::c_void,
+                    data.len() - off,
+                )
             };
             if n <= 0 {
                 return 1;
@@ -1453,7 +1505,11 @@ impl Shell {
             None => return 1,
         };
         if poll_first {
-            let mut pfd = libc::pollfd { fd: master, events: libc::POLLIN, revents: 0 };
+            let mut pfd = libc::pollfd {
+                fd: master,
+                events: libc::POLLIN,
+                revents: 0,
+            };
             if unsafe { libc::poll(&mut pfd, 1, 0) } <= 0 {
                 return 1;
             }
@@ -1475,7 +1531,8 @@ impl Shell {
             } else if param.is_some() && buf.contains(&b'\n') {
                 break;
             }
-            let n = unsafe { libc::read(master, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
+            let n =
+                unsafe { libc::read(master, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
             if n > 0 {
                 buf.extend_from_slice(&chunk[..n as usize]);
                 if nonblocking && param.is_none() && pattern.is_none() {
@@ -1647,10 +1704,7 @@ impl Shell {
         let off = crate::arith::eval_str(self, &offset).unwrap_or(0);
         let pos = unsafe { libc::lseek(fd, off, whence) };
         if pos < 0 {
-            crate::builtins::err(&format!(
-                "sysseek: {}\n",
-                std::io::Error::last_os_error()
-            ));
+            crate::builtins::err(&format!("sysseek: {}\n", std::io::Error::last_os_error()));
             return 1;
         }
         self.set_scalar("REPLY", pos.to_string());
@@ -1684,8 +1738,8 @@ impl Shell {
             }
             i += 1;
         }
-        let code = code
-            .unwrap_or_else(|| std::io::Error::last_os_error().raw_os_error().unwrap_or(0));
+        let code =
+            code.unwrap_or_else(|| std::io::Error::last_os_error().raw_os_error().unwrap_or(0));
         let msg = errno_message(code);
         match errvar {
             Some(v) => self.set_scalar(&v, msg),
@@ -1703,7 +1757,11 @@ impl Shell {
                 if args.len() < 2 {
                     return 255;
                 }
-                if args[1] == "flock" { 0 } else { 1 }
+                if args[1] == "flock" {
+                    0
+                } else {
+                    1
+                }
             }
             "flock" => self.zsystem_flock(&args[1..]),
             _ => 1,
@@ -2103,7 +2161,11 @@ impl Shell {
                 None => (spec.as_str(), None),
             };
             (
-                if u.is_empty() { None } else { Some(resolve_user(u)) },
+                if u.is_empty() {
+                    None
+                } else {
+                    Some(resolve_user(u))
+                },
                 g.map(resolve_group),
             )
         };
@@ -2210,12 +2272,7 @@ impl Shell {
         }
     }
 
-    fn zformat_expand(
-        &mut self,
-        fmt: &str,
-        specs: &[(char, String)],
-        by_presence: bool,
-    ) -> String {
+    fn zformat_expand(&mut self, fmt: &str, specs: &[(char, String)], by_presence: bool) -> String {
         let mut out = String::new();
         let mut chars = fmt.chars().peekable();
         while let Some(c) = chars.next() {
@@ -2469,10 +2526,7 @@ impl Shell {
             let written = write_all_fd(ofd, &buf[..n]);
             if written < n {
                 if let Some(p) = &param {
-                    self.set_scalar(
-                        p,
-                        crate::shell::bytes_to_string(&buf[written..n]),
-                    );
+                    self.set_scalar(p, crate::shell::bytes_to_string(&buf[written..n]));
                 }
                 return 1;
             }
@@ -2556,7 +2610,17 @@ fn mode_string(mode: u32) -> String {
         0o140000 => 's',
         _ => '-',
     });
-    let bits = [(0o400, 'r'), (0o200, 'w'), (0o100, 'x'), (0o040, 'r'), (0o020, 'w'), (0o010, 'x'), (0o004, 'r'), (0o002, 'w'), (0o001, 'x')];
+    let bits = [
+        (0o400, 'r'),
+        (0o200, 'w'),
+        (0o100, 'x'),
+        (0o040, 'r'),
+        (0o020, 'w'),
+        (0o010, 'x'),
+        (0o004, 'r'),
+        (0o002, 'w'),
+        (0o001, 'x'),
+    ];
     for (bit, ch) in bits {
         s.push(if mode & bit != 0 { ch } else { '-' });
     }
@@ -2676,10 +2740,7 @@ fn chmod_path(path: &std::path::Path, mode: u32, recursive: bool) -> std::io::Re
                     if md.is_dir() && !md.file_type().is_symlink() {
                         chmod_path(&p, mode, true)?;
                     } else {
-                        let _ = std::fs::set_permissions(
-                            &p,
-                            std::fs::Permissions::from_mode(mode),
-                        );
+                        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode));
                     }
                 }
             }
@@ -2758,7 +2819,8 @@ fn chown_path(
 }
 
 fn module_name_ok(name: &str) -> bool {
-    name.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '/')
+    name.chars()
+        .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '/')
 }
 
 /// Modules whose facilities rsh provides.
@@ -2886,8 +2948,7 @@ fn connect_tcp(host: &str, port: &str) -> Result<(i32, String, u16), String> {
         if rc != 0 {
             return Err(format!(
                 "{}",
-                std::ffi::CStr::from_ptr(libc::gai_strerror(rc))
-                    .to_string_lossy()
+                std::ffi::CStr::from_ptr(libc::gai_strerror(rc)).to_string_lossy()
             ));
         }
         let mut cur = res;

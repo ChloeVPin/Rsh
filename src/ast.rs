@@ -4,7 +4,6 @@
 //! pipelines, each pipeline a vector of commands, each command either a
 //! simple command or a compound construct.
 
-
 /// A sequence of and-or lists separated by `;`, `&` or newlines.
 pub type List = Vec<ListItem>;
 
@@ -166,7 +165,7 @@ pub struct CaseArm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseTerm {
-    Break,  // ;;
+    Break,       // ;;
     FallThrough, // ;&
     Continue,    // ;;&
 }
@@ -202,18 +201,18 @@ pub struct Redir {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RedirOp {
-    Read,      // <
-    Write,     // >
-    Append,    // >>
-    Clobber,   // >|
-    ReadWrite, // <>
-    DupIn,     // <&
-    DupOut,    // >&
-    Both,      // &>
-    BothAppend,// &>>
-    HereDoc,   // <<
+    Read,         // <
+    Write,        // >
+    Append,       // >>
+    Clobber,      // >|
+    ReadWrite,    // <>
+    DupIn,        // <&
+    DupOut,       // >&
+    Both,         // &>
+    BothAppend,   // &>>
+    HereDoc,      // <<
     HereDocStrip, // <<-
-    HereString,// <<<
+    HereString,   // <<<
 }
 
 #[derive(Debug, Clone)]
@@ -326,17 +325,43 @@ pub struct ParamExp {
 pub enum ParamOp {
     None,
     Length,
-    Default { colon: bool, word: Word },
-    Assign { colon: bool, word: Word },
-    Alt { colon: bool, word: Word },
-    Error { colon: bool, word: Word },
-    Trim { side: TrimSide, longest: bool, pattern: Word },
-    Replace { all: bool, anchor: Option<TrimSide>, pattern: Word, repl: Word },
-    Substr { offset: Word, length: Option<Word> },
+    Default {
+        colon: bool,
+        word: Word,
+    },
+    Assign {
+        colon: bool,
+        word: Word,
+    },
+    Alt {
+        colon: bool,
+        word: Word,
+    },
+    Error {
+        colon: bool,
+        word: Word,
+    },
+    Trim {
+        side: TrimSide,
+        longest: bool,
+        pattern: Word,
+    },
+    Replace {
+        all: bool,
+        anchor: Option<TrimSide>,
+        pattern: Word,
+        repl: Word,
+    },
+    Substr {
+        offset: Word,
+        length: Option<Word>,
+    },
     /// `${+name}`: 1 when set, 0 otherwise.
     IsSet,
     /// `${name:#pattern}`: remove matching elements (keep them with `(M)`).
-    Filter { pattern: Word },
+    Filter {
+        pattern: Word,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

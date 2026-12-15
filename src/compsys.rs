@@ -166,7 +166,10 @@ impl Shell {
         let matchers = MatcherList::from_shell(self);
         let mut dirs_only = matches!(native, NativeCompletion::Directories);
         let mut pattern: Option<String> = None;
-        if matches!(native, NativeCompletion::Files | NativeCompletion::Directories) {
+        if matches!(
+            native,
+            NativeCompletion::Files | NativeCompletion::Directories
+        ) {
             let mut i = 0;
             while i < args.len() {
                 match args[i].as_str() {
@@ -191,7 +194,10 @@ impl Shell {
                 i += 1;
             }
         }
-        if matches!(native, NativeCompletion::Files | NativeCompletion::Directories) {
+        if matches!(
+            native,
+            NativeCompletion::Files | NativeCompletion::Directories
+        ) {
             let (dir, base) = match prefix.rfind('/') {
                 Some(i) => (&prefix[..i + 1], &prefix[i + 1..]),
                 None => ("", prefix.as_str()),
@@ -358,8 +364,8 @@ impl Shell {
                 }
                 CompctlAction::Keywords => {
                     let words: Vec<String> = [
-                        "if", "then", "else", "elif", "fi", "for", "while", "until", "do",
-                        "done", "case", "esac", "function", "repeat", "select", "time", "in",
+                        "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done",
+                        "case", "esac", "function", "repeat", "select", "time", "in",
                     ]
                     .iter()
                     .map(|x| x.to_string())
@@ -547,8 +553,8 @@ impl Shell {
                         group = args.get(i).cloned();
                         group_sorted = f == 'J';
                     }
-                    'Q' | 'f' | 'e' | 'l' | 'q' | 'z' | 'k' | 's' | '1' | '2' | 'y' | 'E'
-                    | 'r' | 'R' | 'W' | 'M' | 'F' | 'o' => {
+                    'Q' | 'f' | 'e' | 'l' | 'q' | 'z' | 'k' | 's' | '1' | '2' | 'y' | 'E' | 'r'
+                    | 'R' | 'W' | 'M' | 'F' | 'o' => {
                         if matches!(f, 'r' | 'R' | 'W' | 'M' | 'F' | 'o') {
                             i += 1;
                         }
@@ -569,13 +575,12 @@ impl Shell {
         let prefix = self.get_str("PREFIX");
         let iprefix = self.get_str("IPREFIX");
         let matchers = MatcherList::from_shell(self);
-        let descs: Vec<String> = match desc_array
-            .and_then(|n| self.get_var(&n).map(|v| v.value.clone()))
-        {
-            Some(VarValue::Array(a)) => a,
-            Some(VarValue::Scalar(s)) => vec![s],
-            _ => Vec::new(),
-        };
+        let descs: Vec<String> =
+            match desc_array.and_then(|n| self.get_var(&n).map(|v| v.value.clone())) {
+                Some(VarValue::Array(a)) => a,
+                Some(VarValue::Scalar(s)) => vec![s],
+                _ => Vec::new(),
+            };
         let mut all_pairs: Vec<(String, String)> = Vec::new();
         let mut di = 0usize;
         for c in cands {
@@ -961,8 +966,8 @@ impl Shell {
                 Some(Flow::Normal(0))
             }
             "_arguments" => Some(Flow::Normal(self.helper_arguments(args))),
-            "_tags" | "_requested" | "_next_label" | "_guard" | "_description"
-            | "_all_labels" | "_comp_tags" => Some(Flow::Normal(0)),
+            "_tags" | "_requested" | "_next_label" | "_guard" | "_description" | "_all_labels"
+            | "_comp_tags" => Some(Flow::Normal(0)),
             "_history" => {
                 let prefix = self.get_str("PREFIX");
                 let matchers = MatcherList::from_shell(self);
@@ -977,8 +982,8 @@ impl Shell {
                 let matchers = MatcherList::from_shell(self);
                 let sigs: Vec<String> = [
                     "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1",
-                    "SEGV", "USR2", "PIPE", "ALRM", "TERM", "CHLD", "CONT", "STOP", "TSTP",
-                    "TTIN", "TTOU", "WINCH",
+                    "SEGV", "USR2", "PIPE", "ALRM", "TERM", "CHLD", "CONT", "STOP", "TSTP", "TTIN",
+                    "TTOU", "WINCH",
                 ]
                 .iter()
                 .map(|x| x.to_string())
@@ -1192,11 +1197,13 @@ impl Shell {
                 _ => vec![name1.clone()],
             };
             let vals2: Option<Vec<String>> =
-                name2.as_ref().and_then(|n| match self.get_var(n).map(|v| v.value.clone()) {
-                    Some(VarValue::Array(a)) => Some(a),
-                    Some(VarValue::Scalar(s)) => Some(vec![s]),
-                    _ => None,
-                });
+                name2
+                    .as_ref()
+                    .and_then(|n| match self.get_var(n).map(|v| v.value.clone()) {
+                        Some(VarValue::Array(a)) => Some(a),
+                        Some(VarValue::Scalar(s)) => Some(vec![s]),
+                        _ => None,
+                    });
             let mut pairs: Vec<(String, String)> = Vec::new();
             for (idx, raw) in vals1.iter().enumerate() {
                 let (word, desc) = split_completion_desc(raw);
@@ -1273,7 +1280,11 @@ impl Shell {
                     collected.extend(c);
                 }
             } else {
-                let w = word_part.split('[').next().unwrap_or(&word_part).to_string();
+                let w = word_part
+                    .split('[')
+                    .next()
+                    .unwrap_or(&word_part)
+                    .to_string();
                 if !w.is_empty() && matchers.matches(&w, &segment) {
                     collected.push(CompCandidate::plain(w));
                 }
@@ -1457,11 +1468,7 @@ impl Shell {
                 other => {
                     let parts = split_colons(other);
                     if parts.len() >= 3 {
-                        helpspecs.push((
-                            parts[0].clone(),
-                            parts[1].clone(),
-                            parts[2..].join(":"),
-                        ));
+                        helpspecs.push((parts[0].clone(), parts[1].clone(), parts[2..].join(":")));
                     }
                     i += 1;
                 }
@@ -1488,10 +1495,11 @@ impl Shell {
             if names.iter().any(|n| n == "--help" || n == "-h") {
                 continue;
             }
-            if names
-                .iter()
-                .any(|n| ignore.iter().any(|pat| crate::glob::pattern_match(pat, n, true)))
-            {
+            if names.iter().any(|n| {
+                ignore
+                    .iter()
+                    .any(|pat| crate::glob::pattern_match(pat, n, true))
+            }) {
                 continue;
             }
             if names.iter().any(|n| seen.contains(n)) {
@@ -1670,7 +1678,10 @@ impl Shell {
                 self.parse_arguments_spec(&spec, &mut option_specs, &mut pos_specs);
             }
         }
-        let cur_word = words.get(current.saturating_sub(1)).cloned().unwrap_or_default();
+        let cur_word = words
+            .get(current.saturating_sub(1))
+            .cloned()
+            .unwrap_or_default();
         let mut after_dd = false;
         let mut seen_nonopt = false;
         let mut used: Vec<String> = Vec::new();
@@ -1683,7 +1694,10 @@ impl Shell {
                     for c in base[1..].chars() {
                         let nm = format!("-{c}");
                         used.push(nm.clone());
-                        if let Some(sp) = option_specs.iter().find(|sp| sp.names.iter().any(|n| *n == nm)) {
+                        if let Some(sp) = option_specs
+                            .iter()
+                            .find(|sp| sp.names.iter().any(|n| *n == nm))
+                        {
                             if !sp.actions.is_empty() {
                                 break;
                             }
@@ -1712,8 +1726,9 @@ impl Shell {
                 }
                 if w.starts_with('-') || w.starts_with('+') {
                     let base = w.split('=').next().unwrap_or(w).to_string();
-                    if let Some(sp) =
-                        option_specs.iter().find(|sp| sp.names.iter().any(|n| *n == base))
+                    if let Some(sp) = option_specs
+                        .iter()
+                        .find(|sp| sp.names.iter().any(|n| *n == base))
                     {
                         let mut vals: Vec<String> = Vec::new();
                         if let Some(eq) = w.find('=') {
@@ -1767,8 +1782,9 @@ impl Shell {
                 }
                 if w.starts_with('-') || w.starts_with('+') {
                     let base = w.split('=').next().unwrap_or(w);
-                    if let Some(sp) =
-                        option_specs.iter().find(|sp| sp.names.iter().any(|n| n == base))
+                    if let Some(sp) = option_specs
+                        .iter()
+                        .find(|sp| sp.names.iter().any(|n| n == base))
                     {
                         let attached = w.contains('=');
                         let nargs = if attached { 0 } else { sp.actions.len() };
@@ -1821,7 +1837,10 @@ impl Shell {
             if let Some(eq) = cur_word.find('=') {
                 let nm = &cur_word[..eq];
                 let val = &cur_word[eq + 1..];
-                if let Some(sp) = option_specs.iter().find(|sp| sp.names.iter().any(|n| n == nm)) {
+                if let Some(sp) = option_specs
+                    .iter()
+                    .find(|sp| sp.names.iter().any(|n| n == nm))
+                {
                     if let Some((_, act)) = sp.actions.first() {
                         let saved_prefix = self.get_str("PREFIX");
                         let saved_ip = self.get_str("IPREFIX");
@@ -1835,38 +1854,45 @@ impl Shell {
                 }
                 return 0;
             }
-            if cur_word.len() > 2
-                && !cur_word.starts_with("--")
-                && cur_word.is_ascii()
-            {
+            if cur_word.len() > 2 && !cur_word.starts_with("--") && cur_word.is_ascii() {
                 let nm = &cur_word[..2];
                 let val = &cur_word[2..];
-                if let Some(sp) = option_specs.iter().find(|sp| sp.names.iter().any(|n| n == nm)) {
+                if let Some(sp) = option_specs
+                    .iter()
+                    .find(|sp| sp.names.iter().any(|n| n == nm))
+                {
                     if matches!(
                         sp.arg_mode,
                         ArgMode::AttachedOnly | ArgMode::AttachedOrSeparate
                     ) {
-                    if let Some((_, act)) = sp.actions.first() {
-                        let saved_prefix = self.get_str("PREFIX");
-                        let saved_ip = self.get_str("IPREFIX");
-                        self.set_scalar("PREFIX", val.to_string());
-                        self.set_scalar("IPREFIX", format!("{saved_ip}{nm}"));
-                        let st = self.apply_action(act);
-                        self.set_scalar("PREFIX", saved_prefix);
-                        self.set_scalar("IPREFIX", saved_ip);
-                        return st;
-                    }
+                        if let Some((_, act)) = sp.actions.first() {
+                            let saved_prefix = self.get_str("PREFIX");
+                            let saved_ip = self.get_str("IPREFIX");
+                            self.set_scalar("PREFIX", val.to_string());
+                            self.set_scalar("IPREFIX", format!("{saved_ip}{nm}"));
+                            let st = self.apply_action(act);
+                            self.set_scalar("PREFIX", saved_prefix);
+                            self.set_scalar("IPREFIX", saved_ip);
+                            return st;
+                        }
                     }
                 }
             }
-            if allow_stack && cur_word.len() >= 2 && !cur_word.starts_with("--") && !cur_word.contains('=') {
+            if allow_stack
+                && cur_word.len() >= 2
+                && !cur_word.starts_with("--")
+                && !cur_word.contains('=')
+            {
                 let chars: Vec<char> = cur_word[1..].chars().collect();
                 let mut all_known = true;
                 let mut used_in_word: Vec<String> = Vec::new();
                 let mut arg_tail: Option<String> = None;
                 for (k, c) in chars.iter().enumerate() {
                     let nm = format!("-{c}");
-                    match option_specs.iter().find(|sp| sp.names.iter().any(|n| *n == nm)) {
+                    match option_specs
+                        .iter()
+                        .find(|sp| sp.names.iter().any(|n| *n == nm))
+                    {
                         Some(sp) => {
                             used_in_word.push(nm);
                             if !sp.actions.is_empty() && k + 1 < chars.len() {
@@ -1954,15 +1980,17 @@ impl Shell {
                     sort_group: true,
                 });
             }
-            {
-            }
+            {}
             return 0;
         }
         // Previous word is an option that takes an argument.
         if cur_word.is_empty() && current >= 2 {
             let prev_idx = current - 2;
             let prev = words[prev_idx].clone();
-            if let Some(sp) = option_specs.iter().find(|sp| sp.names.iter().any(|n| *n == prev)) {
+            if let Some(sp) = option_specs
+                .iter()
+                .find(|sp| sp.names.iter().any(|n| *n == prev))
+            {
                 if matches!(sp.arg_mode, ArgMode::AttachedOnly | ArgMode::EqualsOnly) {
                     return 0;
                 }
@@ -2062,7 +2090,6 @@ fn split_completion_desc(s: &str) -> (String, String) {
     (word, String::new())
 }
 
-
 /// Split a literal pattern list like `a b (c d)` on top-level spaces.
 fn split_pattern_list(s: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -2110,9 +2137,7 @@ fn parse_help_line(line: &str) -> Option<(Vec<String>, String, Option<String>)> 
             break;
         }
         let start = pos;
-        while pos < bytes.len()
-            && !matches!(bytes[pos], b' ' | b'\t' | b',' | b'=' | b'[')
-        {
+        while pos < bytes.len() && !matches!(bytes[pos], b' ' | b'\t' | b',' | b'=' | b'[') {
             pos += 1;
         }
         let tok = t[start..pos].trim_end_matches(':');
@@ -2126,9 +2151,8 @@ fn parse_help_line(line: &str) -> Option<(Vec<String>, String, Option<String>)> 
             while pos < bytes.len() && !matches!(bytes[pos], b' ' | b'\t' | b',') {
                 pos += 1;
             }
-            let a = t[astart..pos].trim_matches(|c| {
-                c == '[' || c == ']' || c == '<' || c == '>' || c == '='
-            });
+            let a = t[astart..pos]
+                .trim_matches(|c| c == '[' || c == ']' || c == '<' || c == '>' || c == '=');
             if !a.is_empty() {
                 arg = Some(a.to_string());
             }

@@ -5,9 +5,7 @@
 //! terminating newline of the command line is reached and attached to the
 //! corresponding redirection token.
 
-use crate::ast::{
-    ParamExp, ParamOp, ProcDir, RedirOp, TrimSide, Word, WordPart,
-};
+use crate::ast::{ParamExp, ParamOp, ProcDir, RedirOp, TrimSide, Word, WordPart};
 
 #[derive(Debug, Clone)]
 pub struct Token {
@@ -184,9 +182,7 @@ impl<'a> Lexer<'a> {
                     });
                     self.read_heredocs(false)?;
                 }
-                b'#' if !self.in_cond
-                    && !(self.pos > 0 && self.bytes()[self.pos - 1] == b'(') =>
-                {
+                b'#' if !self.in_cond && !(self.pos > 0 && self.bytes()[self.pos - 1] == b'(') => {
                     // Comment at token boundary.
                     while self.peek() != b'\n' && self.pos < self.src.len() {
                         self.pos += 1;
@@ -613,7 +609,10 @@ impl<'a> Lexer<'a> {
                     flush_lit!();
                     self.pos += 1;
                     let text = self.scan_backtick()?;
-                    parts.push(WordPart::CmdSub { text, cache: std::rc::Rc::new(std::cell::OnceCell::new()) });
+                    parts.push(WordPart::CmdSub {
+                        text,
+                        cache: std::rc::Rc::new(std::cell::OnceCell::new()),
+                    });
                 }
                 _ => {
                     // Copy one UTF-8 char.
@@ -683,7 +682,10 @@ impl<'a> Lexer<'a> {
                     flush_lit!();
                     self.pos += 1;
                     let text = self.scan_backtick()?;
-                    parts.push(WordPart::CmdSub { text, cache: std::rc::Rc::new(std::cell::OnceCell::new()) });
+                    parts.push(WordPart::CmdSub {
+                        text,
+                        cache: std::rc::Rc::new(std::cell::OnceCell::new()),
+                    });
                 }
                 _ => {
                     let start = self.pos;
@@ -779,11 +781,7 @@ impl<'a> Lexer<'a> {
                 self.scan_bare_modifiers(&mut param)?;
                 Ok(Some(WordPart::Param(param)))
             }
-            b'#' if self
-                .peek_at(2)
-                .is_ascii_alphabetic()
-                || self.peek_at(2) == b'_' =>
-            {
+            b'#' if self.peek_at(2).is_ascii_alphabetic() || self.peek_at(2) == b'_' => {
                 // zsh short form: $#name is ${#name}.
                 self.pos += 2;
                 let name_start = self.pos;
@@ -872,8 +870,11 @@ impl<'a> Lexer<'a> {
 
     /// Parse `:modifier` chains after a bare parameter (`$x:h:t`, `$x:s/a/b/`).
     fn scan_bare_modifiers(&mut self, param: &mut ParamExp) -> Result<(), LexError> {
-        let (flags, replace, used) = parse_modifier_chain(&self.src[self.pos..])
-            .map_err(|msg| LexError { msg, offset: self.pos })?;
+        let (flags, replace, used) =
+            parse_modifier_chain(&self.src[self.pos..]).map_err(|msg| LexError {
+                msg,
+                offset: self.pos,
+            })?;
         if used > 0 {
             param.flags.push_str(&flags);
             if let Some(op) = replace {
@@ -1297,7 +1298,10 @@ pub fn lex_heredoc_body(src: &str) -> Word {
                 flush!();
                 lx.pos += 1;
                 match lx.scan_backtick() {
-                    Ok(text) => parts.push(WordPart::CmdSub { text, cache: std::rc::Rc::new(std::cell::OnceCell::new()) }),
+                    Ok(text) => parts.push(WordPart::CmdSub {
+                        text,
+                        cache: std::rc::Rc::new(std::cell::OnceCell::new()),
+                    }),
                     Err(_) => lit.push('`'),
                 }
             }
@@ -1351,7 +1355,10 @@ pub fn lex_arith_text(src: &str) -> Word {
                 flush!();
                 lx.pos += 1;
                 match lx.scan_backtick() {
-                    Ok(text) => parts.push(WordPart::CmdSub { text, cache: std::rc::Rc::new(std::cell::OnceCell::new()) }),
+                    Ok(text) => parts.push(WordPart::CmdSub {
+                        text,
+                        cache: std::rc::Rc::new(std::cell::OnceCell::new()),
+                    }),
                     Err(_) => lit.push('`'),
                 }
             }
@@ -1912,7 +1919,10 @@ mod tests {
 
     #[test]
     fn quoting() {
-        assert_eq!(words(r#"echo 'a b' "c d" e\ f"#), vec!["echo", "a b", "c d", "e f"]);
+        assert_eq!(
+            words(r#"echo 'a b' "c d" e\ f"#),
+            vec!["echo", "a b", "c d", "e f"]
+        );
     }
 
     #[test]
@@ -1926,16 +1936,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            ops,
-            vec![
-                Op::AndIf,
-                Op::OrIf,
-                Op::Pipe,
-                Op::Semi,
-                Op::Amp
-            ]
-        );
+        assert_eq!(ops, vec![Op::AndIf, Op::OrIf, Op::Pipe, Op::Semi, Op::Amp]);
     }
 
     #[test]

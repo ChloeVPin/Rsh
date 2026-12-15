@@ -154,7 +154,14 @@ fn main() {
     } else {
         println!(
             "{:<14} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>8}",
-            "workload", "zsh min", "zsh med", "zsh mean", "rsh min", "rsh med", "rsh mean", "speedup"
+            "workload",
+            "zsh min",
+            "zsh med",
+            "zsh mean",
+            "rsh min",
+            "rsh med",
+            "rsh mean",
+            "speedup"
         );
     }
 
@@ -166,7 +173,11 @@ fn main() {
                 continue;
             }
         }
-        let cwd = if w.glob_fixture { Some(fixture.as_path()) } else { None };
+        let cwd = if w.glob_fixture {
+            Some(fixture.as_path())
+        } else {
+            None
+        };
         // Warmup.
         for _ in 0..3 {
             run_once(&zsh, w.script, cwd);

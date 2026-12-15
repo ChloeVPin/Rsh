@@ -44,10 +44,7 @@ fn real_main(args: Vec<String>) -> i32 {
     }
     shell::init_locale();
     let mut shell = Shell::new();
-    let login = args
-        .first()
-        .map(|a| a.starts_with('-'))
-        .unwrap_or(false);
+    let login = args.first().map(|a| a.starts_with('-')).unwrap_or(false);
     shell.options.login = login;
 
     let mut interactive = false;
@@ -66,7 +63,10 @@ fn real_main(args: Vec<String>) -> i32 {
             break;
         }
         if a == "--version" {
-            println!("rsh {} (zsh-compatible shell, Rust)", env!("CARGO_PKG_VERSION"));
+            println!(
+                "rsh {} (zsh-compatible shell, Rust)",
+                env!("CARGO_PKG_VERSION")
+            );
             return 0;
         }
         if a == "--help" {

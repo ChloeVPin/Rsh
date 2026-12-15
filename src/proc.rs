@@ -212,11 +212,7 @@ fn open_file(path: &str, flags: i32) -> Result<i32, String> {
         .map_err(|_| format!("invalid path: {path}"))?;
     let fd = unsafe { libc::open(c.as_ptr(), flags, 0o666) };
     if fd < 0 {
-        Err(format!(
-            "{}: {}",
-            path,
-            std::io::Error::last_os_error()
-        ))
+        Err(format!("{}: {}", path, std::io::Error::last_os_error()))
     } else {
         Ok(fd)
     }
@@ -248,7 +244,11 @@ fn body_to_fd(body: &[u8]) -> Result<i32, String> {
         let mut off = 0;
         while off < body.len() {
             let n = unsafe {
-                libc::write(w, body[off..].as_ptr() as *const libc::c_void, body.len() - off)
+                libc::write(
+                    w,
+                    body[off..].as_ptr() as *const libc::c_void,
+                    body.len() - off,
+                )
             };
             if n <= 0 {
                 close(r);
@@ -261,7 +261,11 @@ fn body_to_fd(body: &[u8]) -> Result<i32, String> {
         return Ok(r);
     }
     let dir = std::env::temp_dir();
-    let path = dir.join(format!("rsh-heredoc-{}-{}", std::process::id(), unique_id()));
+    let path = dir.join(format!(
+        "rsh-heredoc-{}-{}",
+        std::process::id(),
+        unique_id()
+    ));
     {
         let mut f = std::fs::File::create(&path).map_err(|e| e.to_string())?;
         f.write_all(body).map_err(|e| e.to_string())?;

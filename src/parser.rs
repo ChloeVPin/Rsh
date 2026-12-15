@@ -20,7 +20,10 @@ pub fn parse(src: &str) -> Result<List, ParseError> {
     let list = p.parse_list_until(&[])?;
     p.skip_newlines();
     if !p.at_eof() {
-        return Err(ParseError::new(format!("parse error near {}", p.describe())));
+        return Err(ParseError::new(format!(
+            "parse error near {}",
+            p.describe()
+        )));
     }
     Ok(list)
 }
@@ -127,7 +130,10 @@ impl<'a> Parser<'a> {
         match self.peek().map(|t| &t.kind) {
             Some(TokenKind::Op(Op::Redir(_))) => true,
             Some(TokenKind::IoNumber(_)) | Some(TokenKind::VarFd(_)) => {
-                matches!(self.peek_at(1).map(|t| &t.kind), Some(TokenKind::Op(Op::Redir(_))))
+                matches!(
+                    self.peek_at(1).map(|t| &t.kind),
+                    Some(TokenKind::Op(Op::Redir(_)))
+                )
             }
             _ => false,
         }
@@ -150,10 +156,7 @@ impl<'a> Parser<'a> {
             return true;
         }
         match self.peek().map(|t| &t.kind) {
-            Some(TokenKind::Word(w)) => w
-                .as_literal()
-                .map(|s| stops.contains(&s))
-                .unwrap_or(false),
+            Some(TokenKind::Word(w)) => w.as_literal().map(|s| stops.contains(&s)).unwrap_or(false),
             _ => false,
         }
     }
@@ -185,7 +188,11 @@ impl<'a> Parser<'a> {
             } else {
                 (false, 0)
             };
-            items.push(ListItem { and_or, background, disown });
+            items.push(ListItem {
+                and_or,
+                background,
+                disown,
+            });
             if background {
                 continue;
             }
@@ -323,7 +330,9 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 self.parse_while(true)?
             }
-            Some(TokenKind::Word(w)) if w.as_literal() == Some("for") || w.as_literal() == Some("foreach") => {
+            Some(TokenKind::Word(w))
+                if w.as_literal() == Some("for") || w.as_literal() == Some("foreach") =>
+            {
                 let foreach = w.as_literal() == Some("foreach");
                 self.pos += 1;
                 self.parse_for(foreach)?
@@ -353,8 +362,7 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Arith(text)) => {
                 self.pos += 1;
                 let text = text.clone();
-                let (expr, base) =
-                    crate::arith::parse_with_base(&text).map_err(ParseError::new)?;
+                let (expr, base) = crate::arith::parse_with_base(&text).map_err(ParseError::new)?;
                 CommandKind::Arith { expr, base }
             }
             _ => {
@@ -374,8 +382,14 @@ impl<'a> Parser<'a> {
                             CommandKind::Simple(self.parse_simple()?)
                         }
                     } else if !w.plain_text().contains('=')
-                        && matches!(self.peek_at(1).map(|t| &t.kind), Some(TokenKind::Op(Op::LParen)))
-                        && matches!(self.peek_at(2).map(|t| &t.kind), Some(TokenKind::Op(Op::RParen)))
+                        && matches!(
+                            self.peek_at(1).map(|t| &t.kind),
+                            Some(TokenKind::Op(Op::LParen))
+                        )
+                        && matches!(
+                            self.peek_at(2).map(|t| &t.kind),
+                            Some(TokenKind::Op(Op::RParen))
+                        )
                     {
                         let name = w.plain_text();
                         self.pos += 3;
@@ -513,7 +527,9 @@ impl<'a> Parser<'a> {
                 let b = self.parse_list_until(&["end"])?;
                 self.expect_word("end")?;
                 b
-            } else if self.eat_op(Op::Semi) || matches!(self.peek().map(|t| &t.kind), Some(TokenKind::Newline)) {
+            } else if self.eat_op(Op::Semi)
+                || matches!(self.peek().map(|t| &t.kind), Some(TokenKind::Newline))
+            {
                 self.skip_newlines();
                 if self.eat_word("do") {
                     let b = self.parse_list_until(&["done"])?;
@@ -593,7 +609,11 @@ impl<'a> Parser<'a> {
     fn parse_select(&mut self) -> Result<CommandKind, ParseError> {
         let name = match self.next().map(|t| &t.kind) {
             Some(TokenKind::Word(w)) => w.plain_text(),
-            _ => return Err(ParseError::new("parse error: expected select variable name")),
+            _ => {
+                return Err(ParseError::new(
+                    "parse error: expected select variable name",
+                ))
+            }
         };
         let mut words = Vec::new();
         if self.eat_word("in") {
@@ -906,9 +926,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             match self.peek().map(|t| &t.kind) {
-                Some(TokenKind::Word(w))
-                    if self.brace_depth > 0 && w.as_literal() == Some("}") =>
-                {
+                Some(TokenKind::Word(w)) if self.brace_depth > 0 && w.as_literal() == Some("}") => {
                     break;
                 }
                 Some(TokenKind::Word(w)) => {
@@ -996,7 +1014,12 @@ impl<'a> Parser<'a> {
         }
         value_parts.extend(w.parts[1..].iter().cloned());
         // Array assignment: NAME=( words )
-        if rest_after_eq.is_empty() && matches!(self.peek().map(|t| &t.kind), Some(TokenKind::Op(Op::LParen))) {
+        if rest_after_eq.is_empty()
+            && matches!(
+                self.peek().map(|t| &t.kind),
+                Some(TokenKind::Op(Op::LParen))
+            )
+        {
             self.pos += 1;
             let mut elems = Vec::new();
             loop {
@@ -1006,11 +1029,13 @@ impl<'a> Parser<'a> {
                 }
                 match self.next().map(|t| &t.kind) {
                     Some(TokenKind::Word(w)) => elems.push(w.clone()),
-                    _ => return Some(Assignment {
-                        name: name.to_string(),
-                        append,
-                        value: AssignmentValue::Array(elems),
-                    }),
+                    _ => {
+                        return Some(Assignment {
+                            name: name.to_string(),
+                            append,
+                            value: AssignmentValue::Array(elems),
+                        })
+                    }
                 }
             }
             return Some(Assignment {
@@ -1072,7 +1097,12 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Word(w)) => RedirTarget::Word(w.clone()),
             _ => return Err(ParseError::new("parse error: expected redirection target")),
         };
-        Ok(Redir { fd, fd_var, op, target })
+        Ok(Redir {
+            fd,
+            fd_var,
+            op,
+            target,
+        })
     }
 }
 

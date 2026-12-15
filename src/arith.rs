@@ -131,9 +131,7 @@ pub fn parse_with_base(input: &str) -> Result<(ArithExpr, Option<OutputBase>), S
             .parse()
             .map_err(|_| "bad output format specification".to_string())?;
         if !(2..=36).contains(&radix) {
-            return Err(format!(
-                "invalid base (must be 2 to 36 inclusive): {radix}"
-            ));
+            return Err(format!("invalid base (must be 2 to 36 inclusive): {radix}"));
         }
         base = Some(OutputBase { radix, prefix });
         text.push_str(&rest[..idx]);
@@ -172,7 +170,11 @@ pub fn format_output(n: Num, base: OutputBase) -> String {
     let mut digits = Vec::new();
     loop {
         let d = (u % base.radix as u64) as u32;
-        digits.push(char::from_digit(d, base.radix).unwrap_or('?').to_ascii_uppercase());
+        digits.push(
+            char::from_digit(d, base.radix)
+                .unwrap_or('?')
+                .to_ascii_uppercase(),
+        );
         u /= base.radix as u64;
         if u == 0 {
             break;
@@ -577,7 +579,9 @@ impl<'a> P<'a> {
             }
             self.scan_exponent();
             let text = &self.src[start..self.pos];
-            let v: f64 = text.parse().map_err(|_| "bad floating point number".to_string())?;
+            let v: f64 = text
+                .parse()
+                .map_err(|_| "bad floating point number".to_string())?;
             return Ok(ArithExpr::Float(v));
         }
         if self.peek() == b'0' && (self.peek_at(1) == b'x' || self.peek_at(1) == b'X') {
@@ -616,7 +620,9 @@ impl<'a> P<'a> {
             }
             self.scan_exponent();
             let text = &self.src[start..self.pos];
-            let v: f64 = text.parse().map_err(|_| "bad floating point number".to_string())?;
+            let v: f64 = text
+                .parse()
+                .map_err(|_| "bad floating point number".to_string())?;
             return Ok(ArithExpr::Float(v));
         }
         // base#number
@@ -624,7 +630,8 @@ impl<'a> P<'a> {
             let base: u32 = self.src[start..self.pos].parse().unwrap_or(10);
             self.pos += 1;
             let nstart = self.pos;
-            while self.peek().is_ascii_alphanumeric() || self.peek() == b'@' || self.peek() == b'_' {
+            while self.peek().is_ascii_alphanumeric() || self.peek() == b'@' || self.peek() == b'_'
+            {
                 self.pos += 1;
             }
             let digits = &self.src[nstart..self.pos];
@@ -870,11 +877,12 @@ fn require_math_function(shell: &mut Shell, name: &str) -> Result<(), String> {
 
 fn eval_math_func(shell: &mut Shell, name: &str, args: &[Num]) -> Result<Num, String> {
     let valid_arity = match name {
-        "abs" | "acos" | "acosh" | "asin" | "asinh" | "atanh" | "cbrt" | "ceil"
-        | "cos" | "cosh" | "erf" | "erfc" | "exp" | "expm1" | "fabs" | "float" | "floor"
-        | "gamma" | "ilogb" | "int" | "j0" | "j1" | "lgamma" | "log" | "log10" | "log1p"
-        | "log2" | "logb" | "rint" | "sin" | "sinh" | "sqrt" | "tan" | "tanh" | "y0"
-        | "y1" => args.len() == 1,
+        "abs" | "acos" | "acosh" | "asin" | "asinh" | "atanh" | "cbrt" | "ceil" | "cos"
+        | "cosh" | "erf" | "erfc" | "exp" | "expm1" | "fabs" | "float" | "floor" | "gamma"
+        | "ilogb" | "int" | "j0" | "j1" | "lgamma" | "log" | "log10" | "log1p" | "log2"
+        | "logb" | "rint" | "sin" | "sinh" | "sqrt" | "tan" | "tanh" | "y0" | "y1" => {
+            args.len() == 1
+        }
         "copysign" | "fmod" | "hypot" | "jn" | "yn" | "ldexp" | "scalb" | "nextafter" => {
             args.len() == 2
         }
@@ -942,8 +950,11 @@ fn eval_math_func(shell: &mut Shell, name: &str, args: &[Num]) -> Result<Num, St
         "pow" => Num::Float(f(0).powf(f(1))),
         "rand" => Num::Int(shell.random() as i64),
         "systell" => Num::Int(unsafe {
-            libc::lseek(args.first().map(|n| n.to_i64()).unwrap_or(0) as i32, 0, libc::SEEK_CUR)
-                as i64
+            libc::lseek(
+                args.first().map(|n| n.to_i64()).unwrap_or(0) as i32,
+                0,
+                libc::SEEK_CUR,
+            ) as i64
         }),
         "srand" => {
             shell.random_state = (f(0) as u64) | 1;
@@ -985,7 +996,12 @@ fn eval_rand48(shell: &mut Shell, parameter: Option<&str>) -> Result<Num, String
     if let Some(name) = parameter {
         shell.set_scalar(
             name,
-            format!("{:04x}{:04x}{:04x}", state & 0xffff, (state >> 16) & 0xffff, state >> 32),
+            format!(
+                "{:04x}{:04x}{:04x}",
+                state & 0xffff,
+                (state >> 16) & 0xffff,
+                state >> 32
+            ),
         );
     } else {
         shell.rand48_state = Some(state);
@@ -995,7 +1011,11 @@ fn eval_rand48(shell: &mut Shell, parameter: Option<&str>) -> Result<Num, String
 
 fn step(v: Num, inc: bool) -> Num {
     match v {
-        Num::Int(n) => Num::Int(if inc { n.wrapping_add(1) } else { n.wrapping_sub(1) }),
+        Num::Int(n) => Num::Int(if inc {
+            n.wrapping_add(1)
+        } else {
+            n.wrapping_sub(1)
+        }),
         Num::Float(f) => Num::Float(if inc { f + 1.0 } else { f - 1.0 }),
     }
 }
@@ -1296,9 +1316,7 @@ fn write_lvalue(shell: &mut Shell, lhs: &ArithExpr, value: Num) -> Result<(), St
                     Some(VarValue::Array(_))
                 );
                 if is_array {
-                    if let Some(VarValue::Array(a)) =
-                        shell.get_var(name).map(|v| v.value.clone())
-                    {
+                    if let Some(VarValue::Array(a)) = shell.get_var(name).map(|v| v.value.clone()) {
                         let mut a = a;
                         if a.is_empty() {
                             a.push(s);
@@ -1455,7 +1473,10 @@ mod tests {
         assert_eq!(eval_str(&mut sh, "a[1]").unwrap(), 10);
         assert_eq!(eval_str(&mut sh, "a[2]").unwrap(), 20);
         eval_str(&mut sh, "a[2] = 99").unwrap();
-        assert_eq!(sh.get_var("a").map(|v| v.value.as_scalar()).unwrap(), "10 99");
+        assert_eq!(
+            sh.get_var("a").map(|v| v.value.as_scalar()).unwrap(),
+            "10 99"
+        );
     }
 
     #[test]

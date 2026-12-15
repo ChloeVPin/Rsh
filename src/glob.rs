@@ -81,7 +81,10 @@ pub fn unescape(s: &str) -> String {
 pub fn quote_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 4);
     for c in s.chars() {
-        if matches!(c, '*' | '?' | '[' | ']' | '\\' | ESC | '(' | ')' | '|' | '^' | '~' | '#') {
+        if matches!(
+            c,
+            '*' | '?' | '[' | ']' | '\\' | ESC | '(' | ')' | '|' | '^' | '~' | '#'
+        ) {
             out.push(ESC);
         }
         out.push(c);
@@ -344,13 +347,7 @@ fn read_number(text: &str) -> (Option<i64>, &str) {
     (num.parse::<i64>().ok(), rest)
 }
 
-fn match_nodes(
-    nodes: &[Node],
-    text: &str,
-    offset: usize,
-    ci: bool,
-    budget: &mut u32,
-) -> bool {
+fn match_nodes(nodes: &[Node], text: &str, offset: usize, ci: bool, budget: &mut u32) -> bool {
     if *budget == 0 {
         return false;
     }
@@ -363,15 +360,23 @@ fn match_nodes(
         Node::AnchorStart => offset == 0 && match_nodes(rest, text, offset, ci, budget),
         Node::AnchorEnd => text.is_empty() && match_nodes(rest, text, offset, ci, budget),
         Node::Lit(c) => match text.chars().next() {
-            Some(t) if eq_char(*c, t, ci) => {
-                match_nodes(rest, &text[t.len_utf8()..], offset + t.len_utf8(), ci, budget)
-            }
+            Some(t) if eq_char(*c, t, ci) => match_nodes(
+                rest,
+                &text[t.len_utf8()..],
+                offset + t.len_utf8(),
+                ci,
+                budget,
+            ),
             _ => false,
         },
         Node::Any => match text.chars().next() {
-            Some(t) => {
-                match_nodes(rest, &text[t.len_utf8()..], offset + t.len_utf8(), ci, budget)
-            }
+            Some(t) => match_nodes(
+                rest,
+                &text[t.len_utf8()..],
+                offset + t.len_utf8(),
+                ci,
+                budget,
+            ),
             None => false,
         },
         Node::Star => {
@@ -389,9 +394,13 @@ fn match_nodes(
             match_nodes(rest, "", offset + text.len(), ci, budget)
         }
         Node::Class(cls) => match text.chars().next() {
-            Some(t) if cls.matches_ci(t, ci) => {
-                match_nodes(rest, &text[t.len_utf8()..], offset + t.len_utf8(), ci, budget)
-            }
+            Some(t) if cls.matches_ci(t, ci) => match_nodes(
+                rest,
+                &text[t.len_utf8()..],
+                offset + t.len_utf8(),
+                ci,
+                budget,
+            ),
             _ => false,
         },
         Node::NumRange(lo, hi) => {
@@ -462,7 +471,9 @@ fn match_atom_all<'a>(atom: &Node, text: &'a str, ci: bool) -> Vec<&'a str> {
         Node::NumRange(lo, hi) => {
             let (num, after) = read_number(text);
             match num {
-                Some(v) if lo.map_or(true, |l| v >= l) && hi.map_or(true, |h| v <= h) => vec![after],
+                Some(v) if lo.map_or(true, |l| v >= l) && hi.map_or(true, |h| v <= h) => {
+                    vec![after]
+                }
                 _ => Vec::new(),
             }
         }
@@ -681,9 +692,7 @@ fn match_here(pat: &str, text: &str, extended: bool, depth: usize) -> bool {
                     let rest = t.rest();
                     let (num, after) = read_number(rest);
                     match num {
-                        Some(v)
-                            if lo.map_or(true, |l| v >= l) && hi.map_or(true, |h| v <= h) =>
-                        {
+                        Some(v) if lo.map_or(true, |l| v >= l) && hi.map_or(true, |h| v <= h) => {
                             t.pos += rest.len() - after.len();
                         }
                         _ => return false,
@@ -857,11 +866,7 @@ fn parse_class(p: &mut PatChars) -> Option<CharClass> {
             named.push(nm);
             continue;
         }
-        let c = if c == ESC {
-            p.next()?
-        } else {
-            c
-        };
+        let c = if c == ESC { p.next()? } else { c };
         if p.peek() == Some('-') {
             // Range, unless `-]`.
             let save = p.pos;
@@ -965,10 +970,7 @@ struct Quals {
 /// Peel trailing `(...)` glob qualifier groups off a pattern. Only groups
 /// whose contents parse entirely as qualifiers and that follow a glob part
 /// are removed.
-fn extract_quals(
-    pattern: &str,
-    extended: bool,
-) -> Result<(String, Option<Quals>), String> {
+fn extract_quals(pattern: &str, extended: bool) -> Result<(String, Option<Quals>), String> {
     let mut pat = pattern.to_string();
     let mut quals = Quals::default();
     let mut any = false;
@@ -1082,8 +1084,8 @@ fn parse_quals(s: &str) -> Option<Quals> {
         match c {
             // `^` toggles the sense of all following qualifiers.
             '^' => negate = !negate,
-            '/' | '.' | '@' | '*' | 'F' | 'x' | 'r' | 'w' | 'A' | 'I' | 'E' | 'X'
-            | 'p' | 'R' | 'S' | 's' | 't' | 'U' | 'G' => {
+            '/' | '.' | '@' | '*' | 'F' | 'x' | 'r' | 'w' | 'A' | 'I' | 'E' | 'X' | 'p' | 'R'
+            | 'S' | 's' | 't' | 'U' | 'G' => {
                 q.tests.push((c, negate));
                 recognized = true;
             }
@@ -1473,12 +1475,9 @@ fn apply_quals(
     let saved_reply = if q.evals.is_empty() {
         None
     } else {
-        shell.as_ref().map(|sh| {
-            (
-                sh.get_var("REPLY").cloned(),
-                sh.get_var("reply").cloned(),
-            )
-        })
+        shell
+            .as_ref()
+            .map(|sh| (sh.get_var("REPLY").cloned(), sh.get_var("reply").cloned()))
     };
     if !q.tests.is_empty()
         || !q.mode.is_empty()
@@ -1508,8 +1507,14 @@ fn apply_quals(
             let tests_ok = q.tests.iter().all(|(kind, neg)| {
                 let base = match kind {
                     '/' => md.as_ref().map(|m| m.is_dir()).unwrap_or(false),
-                    '.' => md.as_ref().map(|m| m.file_type().is_file()).unwrap_or(false),
-                    '@' => md.as_ref().map(|m| m.file_type().is_symlink()).unwrap_or(false),
+                    '.' => md
+                        .as_ref()
+                        .map(|m| m.file_type().is_file())
+                        .unwrap_or(false),
+                    '@' => md
+                        .as_ref()
+                        .map(|m| m.file_type().is_symlink())
+                        .unwrap_or(false),
                     '*' => qual_exec(p),
                     'F' => meta
                         .as_ref()
@@ -1518,10 +1523,14 @@ fn apply_quals(
                     'x' => qual_access(p, libc::X_OK),
                     'r' => qual_access(p, libc::R_OK),
                     'w' => qual_access(p, libc::W_OK),
-                    'U' => (unsafe { libc::geteuid() })
-                        == meta.as_ref().map(|m| m.uid()).unwrap_or(u32::MAX),
-                    'G' => (unsafe { libc::getegid() })
-                        == meta.as_ref().map(|m| m.gid()).unwrap_or(u32::MAX),
+                    'U' => {
+                        (unsafe { libc::geteuid() })
+                            == meta.as_ref().map(|m| m.uid()).unwrap_or(u32::MAX)
+                    }
+                    'G' => {
+                        (unsafe { libc::getegid() })
+                            == meta.as_ref().map(|m| m.gid()).unwrap_or(u32::MAX)
+                    }
                     '%' => meta
                         .as_ref()
                         .map(|m| m.file_type().is_block_device() || m.file_type().is_char_device())
@@ -1657,9 +1666,7 @@ fn apply_quals(
     }
     if let Some((key, reverse)) = q.sort {
         match key {
-            'm' => items.sort_by_key(|p| {
-                std::fs::metadata(p).and_then(|m| m.modified()).ok()
-            }),
+            'm' => items.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()),
             'L' => items.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)),
             'l' => {
                 use std::os::unix::fs::MetadataExt;
@@ -1948,9 +1955,7 @@ pub fn remove_prefix<'a>(
 ) -> std::borrow::Cow<'a, str> {
     use std::borrow::Cow;
     // Literal pattern: there is at most one match.
-    let literal = !pat
-        .bytes()
-        .any(|b| matches!(b, b'*' | b'?' | b'[' | 0x01))
+    let literal = !pat.bytes().any(|b| matches!(b, b'*' | b'?' | b'[' | 0x01))
         && !(extended
             && pat
                 .bytes()
@@ -1998,9 +2003,7 @@ pub fn remove_suffix<'a>(
     extended: bool,
 ) -> std::borrow::Cow<'a, str> {
     use std::borrow::Cow;
-    let literal = !pat
-        .bytes()
-        .any(|b| matches!(b, b'*' | b'?' | b'[' | 0x01))
+    let literal = !pat.bytes().any(|b| matches!(b, b'*' | b'?' | b'[' | 0x01))
         && !(extended
             && pat
                 .bytes()
@@ -2101,9 +2104,7 @@ fn matches_prefix(
             if let Some(t) = text.chars().next() {
                 if eq_char(*c, t, ci) {
                     let n = t.len_utf8();
-                    for (m, caps) in
-                        matches_prefix(rest, &text[n..], base + n, ci, budget, limit)
-                    {
+                    for (m, caps) in matches_prefix(rest, &text[n..], base + n, ci, budget, limit) {
                         out.push((n + m, caps));
                         if out.len() >= limit {
                             break;
@@ -2127,9 +2128,7 @@ fn matches_prefix(
             if let Some(t) = text.chars().next() {
                 if cls.matches_ci(t, ci) {
                     let n = t.len_utf8();
-                    for (m, caps) in
-                        matches_prefix(rest, &text[n..], base + n, ci, budget, limit)
-                    {
+                    for (m, caps) in matches_prefix(rest, &text[n..], base + n, ci, budget, limit) {
                         out.push((n + m, caps));
                         if out.len() >= limit {
                             break;
@@ -2143,9 +2142,7 @@ fn matches_prefix(
             if let Some(v) = num {
                 if lo.map_or(true, |l| v >= l) && hi.map_or(true, |h| v <= h) {
                     let n = text.len() - after.len();
-                    for (m, caps) in
-                        matches_prefix(rest, after, base + n, ci, budget, limit)
-                    {
+                    for (m, caps) in matches_prefix(rest, after, base + n, ci, budget, limit) {
                         out.push((n + m, caps));
                         if out.len() >= limit {
                             break;
@@ -2159,9 +2156,7 @@ fn matches_prefix(
             positions.extend(text.char_indices().skip(1).map(|(i, _)| i));
             positions.push(text.len());
             for i in positions {
-                for (n, caps) in
-                    matches_prefix(rest, &text[i..], base + i, ci, budget, limit)
-                {
+                for (n, caps) in matches_prefix(rest, &text[i..], base + i, ci, budget, limit) {
                     out.push((i + n, caps));
                     if out.len() >= limit {
                         break;
