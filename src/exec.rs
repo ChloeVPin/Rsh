@@ -94,11 +94,28 @@ impl Shell {
 
     /// Run the EXIT trap once, unless it already ran or a fatal error
     /// aborted the shell (zsh skips the trap on fatal errors: expansion
-    /// failures, failed ID/readonly assignments, math errors). Used by the
-    /// main shell at exit and by subshell/command-substitution children.
+    /// failures, failed ID/readonly assignments, math errors). Used by
+    /// subshell/command-substitution children, where the fatal skip applies
+    /// regardless of the input mode; the main shell uses
+    /// `run_main_exit_trap` (mode-dependent).
     pub fn run_exit_trap(&mut self) {
         if let Some(trap) = self.traps.get(&0).cloned() {
             if !self.exit_trap_ran && !self.fatal_exit {
+                self.exit_trap_ran = true;
+                self.errexit_suppress += 1;
+                self.run_list(&trap);
+            }
+        }
+    }
+
+    /// EXIT trap for the main shell at exit. In `-c` command-string mode a
+    /// fatal error skips the trap (zsh), but script-file/stdin input runs it
+    /// anyway — verified against zsh 5.9: `zsh -f script` runs the trap on
+    /// nomatch/ID/math failures while `zsh -fc '...'` skips it (P1.15).
+    pub fn run_main_exit_trap(&mut self) {
+        let skip = self.fatal_exit && self.command_string_input;
+        if let Some(trap) = self.traps.get(&0).cloned() {
+            if !self.exit_trap_ran && !skip {
                 self.exit_trap_ran = true;
                 self.errexit_suppress += 1;
                 self.run_list(&trap);

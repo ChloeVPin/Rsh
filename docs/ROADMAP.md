@@ -111,6 +111,18 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       (no braces) to 0/1; rsh leaves the word literal (verified: only
       `${+name}` works). Fix in the expansion scanner; pin with a compat
       test covering `$+`/`${+` for set/unset/special names.
+- [x] P1.15 Input-mode-dependent fatal handling — done. Fatal errors
+      (nomatch, failed ID/readonly assignment, math-expansion) behave
+      differently per input mode (zsh 5.9, verified): script-file/stdin
+      input runs the EXIT trap anyway and forces exit status 1; `-c`
+      command strings skip the trap and keep the last status. Added
+      `Shell::command_string_input` + `run_main_exit_trap` (the main shell)
+      while `run_exit_trap` (children) keeps the mode-blind skip; the
+      `finish` status override gates on `!interactive` too (pty-verified:
+      `exit N` after a fatal line keeps N). Discovered bisecting test 114:
+      zsh script mode ran the trap on `typeset UID=7` while `-fc` skipped
+      it — all earlier trap probes had used `-fc`. Child traps (subshell/
+      cmdsub/pipe) are mode-independent. Compat test 116.
 - [ ] P1.3 Special params: FIGNORE CDPATH MAILPATH MAILCHECK (+ mail warning
       semantics on prompt in interactive shells — probe zsh).
 - [ ] P1.4 Special params: COLUMNS LINES TTY TMPPREFIX FUNCNEST (COLUMNS/LINES
@@ -249,5 +261,15 @@ Missing builtins (23), grouped; one commit per group:
 - 2026-12-15: P1.12 — child EXIT-trap semantics: a forked subshell/cmdsub/
   procsub runs only a trap set after the fork (inherited trap suppressed at
   fork; `trap ... EXIT` re-arms). Known minor divergence left: a fatal in a
-  `while` condition exits the script with status 0 in zsh but 1 in rsh
-  (pathological; `if`-condition fatals agree on status 1).
+  `while` condition — mode-dependent (refined during P1.15): script-file
+  input agrees (status 1, rest skipped); `-c` and interactive input exit 0
+  in zsh but 1 in rsh (follow-up item, research agent speccing the full
+  matrix). Math-command conditions (`while ((1+))`) instead continue in
+  zsh — covered by P1.16's deferred arith parse. `if`-condition fatals
+  abort with status 1 in all modes (script/`-c` verified).
+- 2026-12-15: P1.15 — fatal-error handling is input-mode dependent:
+  script/stdin runs the EXIT trap and forces status 1; `-c` skips the trap
+  and keeps the last status; interactive keeps statuses (explicit `exit N`
+  wins, pty-verified) and never sets `fatal_exit` for expansion failures
+  (pre-existing gate) — the `finish` override additionally gates on
+  `!interactive` for safety. Child traps stay mode-blind.

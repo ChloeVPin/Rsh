@@ -383,6 +383,10 @@ pub struct Shell {
     /// assignment, math error) aborts a non-interactive shell: zsh skips
     /// the EXIT trap in that case.
     pub fatal_exit: bool,
+    /// True when the top-level input is a `-c` command string: zsh skips the
+    /// EXIT trap on fatal errors only in that mode — script-file/stdin input
+    /// runs the trap anyway (roadmap P1.15, verified against zsh 5.9).
+    pub command_string_input: bool,
     pub errexit_suppress: usize,
     pub child_depth: usize,
     pub last_cmdsub_status: Option<i32>,
@@ -662,6 +666,7 @@ impl Shell {
             last_arg: String::new(),
             exit_trap_ran: false,
             fatal_exit: false,
+            command_string_input: false,
             errexit_suppress: 0,
             child_depth: 0,
             last_cmdsub_status: None,
