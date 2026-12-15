@@ -8,17 +8,36 @@ the EXIT trap still runs at session end, and the exit status is not
 overridden (explicit `exit N` wins; natural EOF exits with the last status).
 Subshell/cmdsub children are unaffected by the parent's prior fatal state.
 
+Beyond the core line-abort model the suite covers (probed against zsh 5.9):
+  (a) multi-line constructs with PS2 continuation -- a fatal aborts the whole
+      construct, not just the physical line (zsh keeps prompting with
+      context PS2s: "if> ", "then> ", "while> ", "for> ", "quote> ",
+      "cursh> " for { } groups);
+  (b) fatals inside EXIT traps and inside functions invoked from traps
+      (they abort the trap; they never change the exit status);
+  (c) nested subshells -- containment and status propagation per layer;
+  (d) return/source semantics -- `return 9` after a fatal is unreachable,
+      naked `return` propagates the last status (in functions and sourced
+      files), a fatal in a sourced file exits 126, `exit N` in a sourced
+      file exits the session;
+  (e) while/until cells -- until with a fatal condition leaves status 1
+      (the status-0 quirk is while-specific), fatal in the body aborts the
+      loop with status 1, nested loops abort the outer body too, and
+      `while ((1+))` is non-fatal (status 2 condition, normal loop exit 0);
+  (f) job control -- a fatal after a backgrounded job leaves the REPL and
+      `wait` statuses intact.
+
 Every case is run against BOTH shells through a real pty (`shell -f`; with a
 tty stdin/stdout both shells come up interactive -- asserted by case m0).
-Output is normalized (ANSI/prompt/echo noise stripped, error messages
-canonicalized), the zsh side is asserted against the spec, and the rsh side
-is compared against zsh.
+Output is normalized (ANSI/prompt/echo/job-notification noise stripped,
+error messages canonicalized), the zsh side is asserted against the spec,
+and the rsh side is compared against zsh.
 
-Cases rsh is known to get wrong (the while-condition status quirk) live in
-the KNOWN section: while SKIP_RSH_KNOWN is True they get zsh-only spec
-assertions and the rsh comparison result is reported as informational
-KNOWN-DIFF. Flip SKIP_RSH_KNOWN to False once that fix lands for a strict
-zsh-vs-rsh comparison of every case.
+Cases rsh is known to get wrong live in the KNOWN section with a fix tag
+(roadmap item or a descriptive gap name): while SKIP_RSH_KNOWN is True they
+get zsh-only spec assertions and the rsh comparison result is reported as
+informational KNOWN-DIFF. Flip SKIP_RSH_KNOWN to False once the fixes land
+for a strict zsh-vs-rsh comparison of every case.
 
 Run: python3 tests/pty_fatal.py [path-to-rsh] [path-to-zsh]
 """
@@ -27,8 +46,10 @@ import os
 import pty
 import re
 import select
+import shutil
 import signal
 import sys
+import tempfile
 import time
 
 RSH = os.path.abspath(sys.argv[1] if len(sys.argv) > 1
@@ -45,6 +66,23 @@ INIT_DRAIN = 0.6      # let the shell start and print its first prompt
 PER_LINE = 0.5        # settle time after each input line
 TAIL_DRAIN = 0.6      # drain after sending EOF
 EXIT_GRACE = 2.0      # bounded wait for the shell to exit after EOF
+
+# Source-file fixtures for the return/source cases (d).
+_tmpd = tempfile.mkdtemp(prefix="rsh-ptyfatal-")
+atexit.register(shutil.rmtree, _tmpd, ignore_errors=True)
+
+
+def _wfile(name, content):
+    path = os.path.join(_tmpd, name)
+    with open(path, "w") as f:
+        f.write(content)
+    return path
+
+
+SRC_FATAL = _wfile("fatal_zz.sh", "print *.zzzNo\nprint SOURCED\n")
+SRC_RETURN = _wfile("return_zz.sh", "false\nreturn\n")
+SRC_EXIT = _wfile("exit_zz.sh", "print BEFOREX\nexit 3\nprint NEVERX\n")
+SRC_MISSING = "/nonexistent_zz_file_ptyfatal"
 
 
 # ----------------------------------------------------------------- cases ---
@@ -159,6 +197,161 @@ CASES = [
          # ((1+)) is an arithmetic COMMAND: status 2, line continues.
          ["((1+)); print ARITH-$?"],
          ["ARITH-2", "bad math expression"], [], 0),
+
+    # -- errexit / failed-exec session ending --------------------------------
+    # The P1.17 REPL gate returns on Flow::Exit only when Shell::exiting is
+    # set; the errexit abort (exec.rs run_list) and the failed-`exec` path
+    # (builtins.rs builtin_exec) must set it, or the session silently
+    # continues (regression fixed 2026-12-15, uncommitted at time of writing).
+    # zsh side = spec, all verified interactively against /bin/zsh 5.9.
+    Case("e1-errexit-ends-session", MAIN, "-",
+         # Regression case: an errexit abort ends the interactive session
+         # with the failing status; the rest of the line never runs.
+         ["setopt errexit", "false", "print AF"],
+         [], ["AF"], 1),
+    Case("e2-errexit-or-list", MAIN, "-",
+         # `||` suppresses errexit for the failing side: the OR branch
+         # runs and the session continues.
+         ["setopt errexit", "false || print OR", "print AF"],
+         ["OR", "AF"], [], 0),
+    Case("e3-exec-notfound", MAIN, "-",
+         # A failed `exec` is a special-builtin failure: the session ends
+         # even interactively (rc 127), the rest of the line is dropped.
+         ["exec nosuchcmd_zz123", "print AF"],
+         ["command not found"], ["AF"], 127),
+    Case("e4-errexit-fn-scope", MAIN, "-",
+         # `setopt` inside a function is NOT function-scoped: errexit stays
+         # on after the function returns, so the top-level `false` aborts
+         # the session (verified: $options[errexit] is `on` after `f`).
+         ["f() { setopt errexit; }", "f", "print O=$options[errexit]",
+          "false", "print AF-$?"],
+         ["O=on"], ["AF-"], 1),
+    Case("e5-errexit-exit-trap", MAIN, "-",
+         # errexit abort: the EXIT trap runs with the failing status, and
+         # the status is kept through the trap (rc 1, not the trap's 0).
+         ["trap 'print T-$?' EXIT", "setopt errexit", "false"],
+         ["T-1"], [], 1),
+
+    # -- (a) multi-line constructs with PS2 continuation -------------------
+    # A fatal aborts the WHOLE construct (verified: the rest of the then-
+    # body, the loop body, and the group body are all skipped), and zsh
+    # keeps prompting with context PS2s ("if> ", "then> ", "while> ",
+    # "for> ", "quote> ", "cursh> " for { } groups) until it completes.
+    Case("a1-brace-group-fatal", MAIN, "-",
+         ["{ print *.zzzNo", "print IN", "}", "print AF-$?"],
+         ["no matches found", "AF-1"], ["IN"], 0),
+    Case("a2-quote-continuation", MAIN, "-",
+         ["print 'unclosed", "continued'", "print AF-$?"],
+         ["unclosed", "continued", "AF-0"], [], 0),
+    Case("a3-if-sameline-fatal", MAIN, "-",
+         # single-line if: the condition fatal aborts the whole line,
+         # including the commands after `fi`; status 1 (not the while 0).
+         ["if print *.zzzNo; then print T; fi; print AF-$?"],
+         ["no matches found"], ["T", "AF-"], 1),
+    Case("a4-if-cond-multiline", KNOWN, "PS2-continuation",
+         # rsh has no keyword continuation: it parse-errors on the open
+         # `if` and runs the continuation lines as standalone commands.
+         ["if print *.zzzNo", "then print T; fi", "print AF-$?"],
+         ["no matches found", "AF-1"], ["T"], 0),
+    Case("a5-if-body-multiline", KNOWN, "PS2-continuation",
+         ["if true", "then print *.zzzNo", "print BODYIN", "fi",
+          "print AF-$?"],
+         ["no matches found", "AF-1"], ["BODYIN"], 0),
+    Case("a6-while-multiline", KNOWN, "PS2-continuation",
+         ["while print *.zzzNo", "do print W", "break", "done",
+          "print AF-$?"],
+         ["no matches found", "AF-0"], ["W"], 0),
+    Case("a7-for-multiline", KNOWN, "PS2-continuation",
+         ["for ((i=0;i<1+;i++))", "do print LOOP", "done",
+          "print AF-$?"],
+         ["bad math expression", "AF-1"], ["LOOP"], 0),
+
+    # -- (b) EXIT-trap interactions -----------------------------------------
+    # A fatal inside a trap (or inside a function the trap invokes) aborts
+    # the rest of the trap but never changes the exit status.
+    Case("b1-trap-fn-fatal", MAIN, "-",
+         ["f() { print *.zzzNo; print IN; }", "trap 'f' EXIT", "true"],
+         ["no matches found"], ["IN"], 0),
+    Case("b2-trap-body-fatal", MAIN, "-",
+         ["trap 'print *.zzzNo; print TT' EXIT", "true"],
+         ["no matches found"], ["TT"], 0),
+    Case("b3-trap-false", MAIN, "-",
+         # A failing (non-fatal) trap also leaves the status alone.
+         ["trap 'false' EXIT", "true"],
+         [], [], 0),
+
+    # -- (c) nested subshells ------------------------------------------------
+    # Containment and status propagate layer by layer.
+    Case("c1-nested-containment", MAIN, "-",
+         ["( (print *.zzzNo) ; print AFTER )", "print OUT-$?"],
+         ["AFTER", "OUT-0"], [], 0),
+    Case("c2-nested-deep", MAIN, "-",
+         ["( (print *.zzzNo; print INNER); print MID )", "print OUT-$?"],
+         ["MID", "OUT-0"], ["INNER"], 0),
+    Case("c3-nested-status", MAIN, "-",
+         ["( (print *.zzzNo) )", "print OUT-$?"],
+         ["OUT-1"], [], 0),
+
+    # -- (d) return / source semantics --------------------------------------
+    Case("d1-fn-fatal-before-return", MAIN, "-",
+         # `return 9` is never reached; the fatal's status 1 wins.
+         ["f() { print *.zzzNo; return 9; print NO; }", "f; print AF-$?"],
+         ["no matches found"], ["AF-", "NO"], 1),
+    Case("d2-naked-return-after-false", MAIN, "-",
+         # Naked `return` propagates the last command's status.
+         ["f() { false; return; }", "f; print ST-$?"],
+         ["ST-1"], [], 0),
+    Case("d4-source-naked-return", MAIN, "-",
+         # ... and so does naked `return` inside a sourced file.
+         [f"source {SRC_RETURN}", "print AF-$?"],
+         ["AF-1"], [], 0),
+    Case("d5-source-exit", MAIN, "-",
+         # `exit N` in a sourced file exits the session with N (the rest
+         # of the file and the session are skipped).
+         [f"source {SRC_EXIT}", "print AF-$?"],
+         ["BEFOREX"], ["NEVERX", "AF-"], 3),
+    Case("d3-source-fatal-126", KNOWN, "P1.18",
+         # zsh: a fatal in a sourced file skips the rest of the file and
+         # leaves status 126 (rsh: status 1). The zsh error carries a
+         # "file:line:" prefix (canonicalized away).
+         [f"source {SRC_FATAL}", "print AF-$?"],
+         ["no matches found", "AF-126"], ["SOURCED"], 0),
+    Case("d6-source-missing", KNOWN, "source-status",
+         # zsh: missing source file -> status 127 (rsh: 1).
+         [f"source {SRC_MISSING}", "print AF-$?"],
+         ["no such file or directory", "AF-127"], [], 0),
+
+    # -- (w) while/until cells beyond the k12 quirk --------------------------
+    Case("w1-until-fatal-cond", MAIN, "-",
+         # until with a fatal condition: status 1 -- the status-0 quirk
+         # of k12 is while-specific.
+         ["until print *.zzzNo; do print W; break; done",
+          "print AF-$?"],
+         ["no matches found", "AF-1"], ["W"], 0),
+    Case("w2-while-body-fatal", MAIN, "-",
+         # Fatal in the loop BODY: body aborted, loop aborted, status 1
+         # (the next REPL line still runs).
+         ["while true; do print *.zzzNo; print BODY; break; done",
+          "print AF-$?"],
+         ["no matches found", "AF-1"], ["BODY"], 0),
+    Case("w3-while-nested-fatal", MAIN, "-",
+         # A fatal in the inner while aborts the OUTER body too.
+         ["while true; do while print *.zzzNo; do print IW; break; done; "
+          "print OUTER; break; done", "print AF-$?"],
+         ["no matches found", "AF-1"], ["IW", "OUTER"], 0),
+    Case("w4-while-arithcmd-cond", MAIN, "-",
+         # ((1+)) condition: non-fatal (status 2 = false), the loop ends
+         # normally and a while that never iterates exits 0 (P1.16).
+         ["while ((1+)); do print W; break; done", "print AF-$?"],
+         ["bad math expression", "AF-0"], ["W"], 0),
+
+    # -- (f) job control x fatal ---------------------------------------------
+    Case("f1-bg-then-fatal", MAIN, "-",
+         # A fatal after a backgrounded job leaves the REPL and the `wait`
+         # status (the job's own exit status) intact.
+         ["sleep 0.2 &", "print *.zzzNo", "print BG-ALIVE-$?", "wait",
+          "print W-$?"],
+         ["BG-ALIVE-1", "W-0"], [], 0),
 ]
 
 
@@ -172,11 +365,17 @@ def clean(data):
 
 def meaningful(text, sent):
     """Drop prompt/echo noise: prompt lines contain '%', echoed input lines
-    match a sent command verbatim."""
+    match a sent command verbatim, job-control notifications start with
+    "[<num>]", and ZLE continuation-prompt fragments start with a context
+    PS2 ("if> ", "quote> ", "cursh> ", rsh's bare "> ")."""
     res = []
     for line in text.splitlines():
         line = line.strip()
         if not line or "%" in line or line in sent:
+            continue
+        if re.match(r"^\[\d+\]", line):
+            continue
+        if re.match(r"^[A-Za-z_>\-. ]{0,24}>($| )", line):
             continue
         res.append(line)
     return res
@@ -195,6 +394,10 @@ def canon(line):
         return "ERR:math"
     if "command not found" in line:
         return "ERR:notfound"
+    if "parse error" in line:
+        return "ERR:parse"
+    if "no such file or directory" in line.lower():
+        return "ERR:noent"
     return line
 
 
