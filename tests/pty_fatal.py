@@ -14,12 +14,11 @@ Output is normalized (ANSI/prompt/echo noise stripped, error messages
 canonicalized), the zsh side is asserted against the spec, and the rsh side
 is compared against zsh.
 
-Cases rsh is known to get wrong (the for-arith deferral, P1.16, and the
-while-condition status quirk) live in the KNOWN section: while
-SKIP_RSH_KNOWN is True they get zsh-only spec assertions and the rsh
-comparison result is reported as informational KNOWN-DIFF. Flip
-SKIP_RSH_KNOWN to False once those fixes land for a strict zsh-vs-rsh
-comparison of every case.
+Cases rsh is known to get wrong (the while-condition status quirk) live in
+the KNOWN section: while SKIP_RSH_KNOWN is True they get zsh-only spec
+assertions and the rsh comparison result is reported as informational
+KNOWN-DIFF. Flip SKIP_RSH_KNOWN to False once that fix lands for a strict
+zsh-vs-rsh comparison of every case.
 
 Run: python3 tests/pty_fatal.py [path-to-rsh] [path-to-zsh]
 """
@@ -152,11 +151,11 @@ CASES = [
          # zsh: W and AF skipped, but the line's status is 0 (not 1).
          ["while print *.zzzNo; do print W; break; done; print AF-$?"],
          ["no matches found"], ["W", "AF-"], 0),
-    Case("k13-forarith", KNOWN, "P1.16",
+    Case("k13-forarith", MAIN, "-",
          ["for ((i=0;i<1+;i++)); do :; done; print FORDONE-$?",
           "print ALIVE"],
          ["bad math expression", "ALIVE"], ["FORDONE-"], 0),
-    Case("k14-arithcmd-nonfatal", KNOWN, "P1.16",
+    Case("k14-arithcmd-nonfatal", MAIN, "-",
          # ((1+)) is an arithmetic COMMAND: status 2, line continues.
          ["((1+)); print ARITH-$?"],
          ["ARITH-2", "bad math expression"], [], 0),

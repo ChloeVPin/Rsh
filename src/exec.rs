@@ -51,6 +51,21 @@ impl Shell {
         }
     }
 
+    /// Fatal error in a `for ((...))` arithmetic header (parse or eval): the
+    /// same fatality model as expansion failures, reported at the point the
+    /// offending header part is reached (roadmap P1.16). Interactively the
+    /// rest of the line is aborted but the REPL continues (P1.17).
+    fn for_arith_fatal(&mut self, msg: &str) -> Flow {
+        self.error(msg);
+        self.close_pending_fds();
+        if self.interactive {
+            Flow::Exit(1)
+        } else {
+            self.fatal_exit = true;
+            Flow::Exit(1)
+        }
+    }
+
     // ---------------- Lists and pipelines ----------------
 
     pub fn run_list(&mut self, list: &List) -> Flow {
@@ -1035,21 +1050,28 @@ impl Shell {
                 step,
                 body,
             } => self.guarded(&cmd.redirs, |sh| {
-                if let Some(e) = init {
+                // Parse/eval errors in any header part are fatal and reported
+                // at that part's own evaluation point, matching zsh: a bad
+                // step fires only after the first body run, a bad init fires
+                // before any (P1.16).
+                if let Some(r) = init {
+                    let e = match r {
+                        Ok(e) => e,
+                        Err(msg) => return sh.for_arith_fatal(msg),
+                    };
                     if let Err(msg) = arith::eval(sh, e) {
-                        sh.error(&msg);
-                        return Flow::Normal(1);
+                        return sh.for_arith_fatal(&msg);
                     }
                 }
                 loop {
-                    if let Some(c) = cond {
-                        match arith::eval(sh, c) {
-                            Ok(v) if v.is_zero() => break,
-                            Ok(_) => {}
-                            Err(msg) => {
-                                sh.error(&msg);
-                                return Flow::Normal(1);
-                            }
+                    if let Some(r) = cond {
+                        match r {
+                            Ok(c) => match arith::eval(sh, c) {
+                                Ok(v) if v.is_zero() => break,
+                                Ok(_) => {}
+                                Err(msg) => return sh.for_arith_fatal(&msg),
+                            },
+                            Err(msg) => return sh.for_arith_fatal(msg),
                         }
                     }
                     match sh.run_list(body) {
@@ -1067,10 +1089,14 @@ impl Shell {
                         }
                         other => return other,
                     }
-                    if let Some(e) = step {
-                        if let Err(msg) = arith::eval(sh, e) {
-                            sh.error(&msg);
-                            return Flow::Normal(1);
+                    if let Some(r) = step {
+                        match r {
+                            Ok(e) => {
+                                if let Err(msg) = arith::eval(sh, e) {
+                                    return sh.for_arith_fatal(&msg);
+                                }
+                            }
+                            Err(msg) => return sh.for_arith_fatal(msg),
                         }
                     }
                 }
@@ -1155,15 +1181,21 @@ impl Shell {
                 let ok = self.eval_cond(e);
                 Flow::Normal(if ok { 0 } else { 1 })
             }
-            CommandKind::Arith { expr, base } => {
-                match crate::arith::eval_with_base(self, expr, *base) {
+            CommandKind::Arith { expr, base } => match expr {
+                Ok(expr) => match crate::arith::eval_with_base(self, expr, *base) {
                     Ok(v) => Flow::Normal(if v.is_zero() { 1 } else { 0 }),
                     Err(msg) => {
                         self.error(&msg);
                         Flow::Normal(2)
                     }
+                },
+                // A parse error fails just this command (zsh defers it to
+                // execution): status 2, the script continues (P1.16).
+                Err(msg) => {
+                    self.error(&msg);
+                    Flow::Normal(2)
                 }
-            }
+            },
         }
     }
 

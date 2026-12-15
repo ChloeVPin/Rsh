@@ -126,6 +126,11 @@ strings stored by assignments in the same expression (`(( [#16] x = 255 ))`
 sets `x` to `16#FF`; integer-typed parameters keep the number).
 Variables are read as integers, recursively evaluating non-numeric contents,
 and arrays support `a[i]` subscripts. Division by zero is an error.
+Arithmetic is parsed lazily, as in zsh: a syntax error in a `(( ... ))`
+command fails only that command (status 2) and the script continues, while
+errors in `$(( ... ))` expansion or in a `for (( ... ))` header are fatal
+(a bad header part is reported when that part is evaluated — a bad step
+only after the first body run).
 
 ### Redirections
 

@@ -362,7 +362,13 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Arith(text)) => {
                 self.pos += 1;
                 let text = text.clone();
-                let (expr, base) = crate::arith::parse_with_base(&text).map_err(ParseError::new)?;
+                // A parse error is stored for execution time: zsh fails just
+                // the `((...))` command (status 2) and the script continues
+                // (roadmap P1.16).
+                let (expr, base) = match crate::arith::parse_with_base(&text) {
+                    Ok((expr, base)) => (Ok(expr), base),
+                    Err(e) => (Err(e), None),
+                };
                 CommandKind::Arith { expr, base }
             }
             _ => {
@@ -453,11 +459,14 @@ impl<'a> Parser<'a> {
             let text = text.clone();
             self.pos += 1;
             let parts = split_arith_for(&text);
-            let mut exprs: [Option<crate::arith::ArithExpr>; 3] = [None, None, None];
+            let mut exprs: [Option<Result<crate::arith::ArithExpr, String>>; 3] =
+                [None, None, None];
             for (i, part) in parts.iter().enumerate().take(3) {
                 let t = part.trim();
                 if !t.is_empty() {
-                    exprs[i] = Some(crate::arith::parse(t).map_err(ParseError::new)?);
+                    // Parse errors are deferred to each part's evaluation
+                    // point (roadmap P1.16, zsh semantics).
+                    exprs[i] = Some(crate::arith::parse(t));
                 }
             }
             if !self.eat_op(Op::Semi) {

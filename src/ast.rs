@@ -73,9 +73,11 @@ pub enum CommandKind {
         body: List,
     },
     ForArith {
-        init: Option<crate::arith::ArithExpr>,
-        cond: Option<crate::arith::ArithExpr>,
-        step: Option<crate::arith::ArithExpr>,
+        // Parse errors in the header are stored, not raised: zsh reports them
+        // when (and if) each part is reached at execution time.
+        init: Option<Result<crate::arith::ArithExpr, String>>,
+        cond: Option<Result<crate::arith::ArithExpr, String>>,
+        step: Option<Result<crate::arith::ArithExpr, String>>,
         body: List,
     },
     Case {
@@ -97,9 +99,11 @@ pub enum CommandKind {
     },
     /// `[[ ... ]]` conditional expression.
     Cond(CondExpr),
-    /// `(( expression ))`
+    /// `(( expression ))`. The expression parse is deferred to execution:
+    /// a syntax error fails just this command with status 2 (zsh), not the
+    /// whole input.
     Arith {
-        expr: crate::arith::ArithExpr,
+        expr: Result<crate::arith::ArithExpr, String>,
         base: Option<crate::arith::OutputBase>,
     },
 }

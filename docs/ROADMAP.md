@@ -132,6 +132,16 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       zsh script mode ran the trap on `typeset UID=7` while `-fc` skipped
       it — all earlier trap probes had used `-fc`. Child traps (subshell/
       cmdsub/pipe) are mode-independent. Compat test 116.
+- [x] P1.16 Deferred arithmetic parsing — done. zsh parses `((...))` and
+      `for ((...))` headers lazily: a syntax error fails only the command
+      that reaches it. `((1+))` as an arithmetic COMMAND is non-fatal
+      (status 2, the script continues — AST stores Result, exec reports at
+      runtime); `for ((init;cond;step))` header parse AND eval errors are
+      fatal (Exit(1) + fatal_exit non-interactive; Exit(1) no-flag
+      interactive per P1.17) and fire at each part's own evaluation point
+      (a bad step only after the first body run; verified with a 25-probe
+      matrix, all matching). Math-EXPANSION `$((...))` errors were already
+      fatal. Compat tests 115 + 117; pty_fatal k13/k14 now strict.
 - [x] P1.17 Interactive fatal model — done. Interactive mode was broken
       two ways: `expansion_failure` returned Normal(1) so the rest of a
       fatal line still ran (zsh aborts it — pty-verified for nomatch,
@@ -326,3 +336,16 @@ Missing builtins (23), grouped; one commit per group:
   `!interactive` (P1.17 consistency: no sticky fatal state interactively,
   so child EXIT traps keep running). The widget/compdef scope pops report
   restore failures instead of swallowing them (review finding).
+- 2026-12-15: P1.16 — arithmetic parsing is deferred to execution, zsh-
+  style. `((...))` commands store a parse Result in the AST: a syntax
+  error fails just that command (status 2) and the script continues, where
+  previously the whole input died at parse time. `for ((...))` headers are
+  split and parsed lazily; init/cond/step parse AND eval errors are fatal
+  (same model as expansion failures) and reported at each part's own
+  evaluation point — a bad step fires only after the first body run, a bad
+  init before the first cond. Ported from the ForArith worktree (d149180,
+  25/25 probe matrix) with one adaptation: interactive fatals are Exit(1)
+  flows per P1.17 (the worktree predated it and used Normal(1)). Known
+  follow-ups from the worktree report, filed under P1.18/P5.1: fatals in
+  `source`d files exit 126 in zsh; a fatal inside `eval` is absorbed by
+  the enclosing function in zsh but not rsh; arith error wording drift.
