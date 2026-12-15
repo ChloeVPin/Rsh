@@ -49,6 +49,7 @@ pub fn dispatch(shell: &mut Shell, name: &str, args: &[String], redirs: &[Redir]
                 return Some(if shell.interactive {
                     Flow::Normal(1)
                 } else {
+                    shell.fatal_exit = true;
                     Flow::Exit(1)
                 });
             }
@@ -2440,6 +2441,12 @@ fn builtin_trap(shell: &mut Shell, args: &[String]) -> i32 {
             match parser::parse(action) {
                 Ok(list) => {
                     shell.traps.insert(num, Rc::new(list));
+                    if num == 0 {
+                        // A freshly set EXIT trap re-arms execution: child
+                        // processes suppress the inherited trap (run_child_list
+                        // marks it as run) until one is set here.
+                        shell.exit_trap_ran = false;
+                    }
                     if num > 0 {
                         crate::exec::install_trap_handler(num);
                     }
@@ -3866,6 +3873,7 @@ fn builtin_getopts(shell: &mut Shell, args: &[String]) -> Flow {
         return if shell.interactive {
             Flow::Normal(0)
         } else {
+            shell.fatal_exit = true;
             Flow::Exit(0)
         };
     }

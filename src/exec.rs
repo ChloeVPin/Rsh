@@ -42,6 +42,7 @@ impl Shell {
         if self.interactive {
             Flow::Normal(1)
         } else {
+            self.fatal_exit = true;
             Flow::Exit(1)
         }
     }
@@ -89,6 +90,20 @@ impl Shell {
             }
         }
         Flow::Normal(self.last_status)
+    }
+
+    /// Run the EXIT trap once, unless it already ran or a fatal error
+    /// aborted the shell (zsh skips the trap on fatal errors: expansion
+    /// failures, failed ID/readonly assignments, math errors). Used by the
+    /// main shell at exit and by subshell/command-substitution children.
+    pub fn run_exit_trap(&mut self) {
+        if let Some(trap) = self.traps.get(&0).cloned() {
+            if !self.exit_trap_ran && !self.fatal_exit {
+                self.exit_trap_ran = true;
+                self.errexit_suppress += 1;
+                self.run_list(&trap);
+            }
+        }
     }
 
     /// Run a trap for a signal delivered since the last check.
@@ -2512,10 +2527,20 @@ impl Shell {
     /// Run a list inside a forked child. If the whole list is one simple
     /// external command, exec it directly instead of forking twice.
     pub fn run_child_list(&mut self, list: &List) -> Flow {
-        if let Some(flow) = self.try_direct_exec(list) {
-            return flow;
+        // The child does not re-run an inherited EXIT trap; only a trap set
+        // after the fork runs here (the trap builtin re-arms exit_trap_ran).
+        if self.traps.contains_key(&0) {
+            self.exit_trap_ran = true;
         }
-        self.run_list(list)
+        let flow = match self.try_direct_exec(list) {
+            Some(flow) => flow,
+            None => self.run_list(list),
+        };
+        // Explicit subshells and command/process substitutions run their
+        // EXIT trap here; pipeline-element forks don't use this path (zsh
+        // doesn't run traps there either). Fatal errors skip the trap.
+        self.run_exit_trap();
+        flow
     }
 
     fn try_direct_exec(&mut self, list: &List) -> Option<Flow> {

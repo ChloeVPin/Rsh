@@ -184,7 +184,7 @@ wired to the syscalls (roadmap P1.13).
 | `type`, `which`, `whence` | |
 | `alias`, `unalias` | |
 | `jobs`, `fg`, `bg`, `wait`, `disown`, `kill` | terminal-aware job control in interactive shells |
-| `trap` | `EXIT` trap runs; other signals are stored but not delivered |
+| `trap` | `EXIT` trap (skipped on fatal errors; child-scoped in subshells/cmdsub/procsub); other signals are stored but not delivered |
 | `read` | `-r -A -d -u -p -t -k -q -s`, and `name?prompt` |
 | `umask`, `setopt`, `unsetopt`, `emulate` | `emulate -L` scopes options to the function |
 | `ulimit` | `-a -H -S` and `-c -d -f -n -s -t -m -l` via getrlimit/setrlimit |
@@ -366,7 +366,14 @@ Other zsh option names are accepted and stored but currently have no effect
   above documents the expansion set performed on interactive input.
 - **Signal traps** are delivered between commands for
   INT/TERM/HUP/QUIT/USR1/USR2/ALRM; a trap is not run while blocked inside a
-  single builtin read. `EXIT` always runs.
+  single builtin read. The `EXIT` trap runs at normal exit, on `exit`, on
+  ERR_EXIT aborts and after non-fatal command failures, but zsh skips it
+  when a fatal error aborts a non-interactive shell (expansion failures
+  such as nomatch, failed UID/EUID/GID/EGID/USERNAME assignments, failed
+  readonly assignments, math errors, a readonly `getopts` name variable).
+  Traps set inside subshells, command substitutions and
+  process substitutions run in the child; an inherited EXIT trap is not
+  re-run by a child.
 - **Job control** covers foreground/background jobs, suspension, `fg`/`bg`,
   `wait` with `%` job specs and `$!` pids (a bare `wait` returns 0),
   `kill %job` specs (signalling the job's process group under job control),

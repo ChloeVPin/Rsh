@@ -74,10 +74,16 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       to the forked child (failure skips the command, child exits 1, parent
       untouched); prefix assignments export the param to the child env.
       Subshell aborts stay in the subshell (status 1). Compat test 111.
-- [ ] P1.12 EXIT trap must not run on fatal errors: zsh skips it for nomatch
-      and failed ID assignments (verified: `trap "echo T" EXIT; print
-      *.zzz` prints nothing in zsh, T in rsh). Find rsh's fatal-error family
-      (expansion_failure et al.) and suppress the trap the way zsh does.
+- [x] P1.12 EXIT trap must not run on fatal errors — done. Added
+      `Shell::fatal_exit` (set by expansion_failure/Undefined-feature/
+      getopts-readonly in non-interactive mode); `run_exit_trap()` (shared
+      by main `finish` and `run_child_list`) skips the trap when set. Also
+      fixed along the way: subshell/cmdsub/procsub children never ran their
+      EXIT trap (zsh does); inherited EXIT traps are now suppressed in
+      children (marked run at fork; the trap builtin re-arms on a fresh
+      set); ERR_EXIT aborts still run the trap (zsh-verified); pipeline-
+      element forks run no trap (zsh-verified); fatal errors abort even
+      inside `if` conditions (not caught). Compat test 113.
 - [ ] P1.13 ID side effects through declaration builtins: `typeset UID=7`,
       `local UID=7`, `readonly UID=7` (with-value forms) bypass assign_var
       (builtin_typeset uses declare_local/set_var_full). zsh triggers the
@@ -240,3 +246,8 @@ Missing builtins (23), grouped; one commit per group:
   readonly message keeps rsh's "{name}: read-only variable" order (zsh:
   "read-only variable: {name}") — P5.1 aligns all error messages. Usage
   error message/status matched to zsh ("not enough arguments", 1).
+- 2026-12-15: P1.12 — child EXIT-trap semantics: a forked subshell/cmdsub/
+  procsub runs only a trap set after the fork (inherited trap suppressed at
+  fork; `trap ... EXIT` re-arms). Known minor divergence left: a fatal in a
+  `while` condition exits the script with status 0 in zsh but 1 in rsh
+  (pathological; `if`-condition fatals agree on status 1).

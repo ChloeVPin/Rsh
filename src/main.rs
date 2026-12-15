@@ -205,13 +205,7 @@ fn flow_status(flow: Flow) -> i32 {
 }
 
 fn finish(shell: &mut Shell, st: i32) -> i32 {
-    if let Some(trap) = shell.traps.get(&0).cloned() {
-        if !shell.exit_trap_ran {
-            shell.exit_trap_ran = true;
-            shell.errexit_suppress += 1;
-            shell.run_list(&trap);
-        }
-    }
+    shell.run_exit_trap();
     shell.hup_jobs();
     st
 }

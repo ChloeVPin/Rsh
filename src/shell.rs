@@ -379,6 +379,10 @@ pub struct Shell {
     pub source_stack: Vec<String>,
     pub last_arg: String,
     pub exit_trap_ran: bool,
+    /// Set when a fatal error (expansion failure, failed ID/readonly
+    /// assignment, math error) aborts a non-interactive shell: zsh skips
+    /// the EXIT trap in that case.
+    pub fatal_exit: bool,
     pub errexit_suppress: usize,
     pub child_depth: usize,
     pub last_cmdsub_status: Option<i32>,
@@ -657,6 +661,7 @@ impl Shell {
             source_stack: Vec::new(),
             last_arg: String::new(),
             exit_trap_ran: false,
+            fatal_exit: false,
             errexit_suppress: 0,
             child_depth: 0,
             last_cmdsub_status: None,
