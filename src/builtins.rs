@@ -1420,9 +1420,7 @@ fn builtin_export(shell: &mut Shell, args: &[String]) -> Flow {
                 // form (roadmap P1.13): the rest of the list is skipped.
                 // The EXIT trap runs at script/stdin exit but is skipped in
                 // `-c` mode (P1.15); interactively the REPL continues (P1.17).
-                if !shell.interactive {
-                    shell.fatal_exit = true;
-                }
+                shell.mark_fatal();
                 return Flow::Exit(1);
             }
             shell.export_var(name, true);
@@ -1759,9 +1757,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> Flow {
                             && shell.get_var(&name).map(|v| v.readonly).unwrap_or(false)
                         {
                             shell.error(&format!("{name}: read-only variable"));
-                            if !shell.interactive {
-                                shell.fatal_exit = true;
-                            }
+                            shell.mark_fatal();
                             return Flow::Exit(0);
                         }
                         match shell.assign_id_param(kind, &val) {
@@ -1780,9 +1776,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> Flow {
                                 // assignment aborts the body and the function
                                 // returns status 0, while the top-level/
                                 // global form exits 1.
-                                if !shell.interactive {
-                                    shell.fatal_exit = true;
-                                }
+                                shell.mark_fatal();
                                 return Flow::Exit(0);
                             }
                         }
@@ -1862,9 +1856,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> Flow {
             && shell.get_var(&name).map(|v| v.readonly).unwrap_or(false)
         {
             shell.error(&format!("{name}: read-only variable"));
-            if !shell.interactive {
-                shell.fatal_exit = true;
-            }
+            shell.mark_fatal();
             return Flow::Exit(1);
         }
         if array && !matches!(v.value, VarValue::Array(_)) {
@@ -1890,9 +1882,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> Flow {
                             // of the list is skipped. The EXIT trap runs at
                             // script/stdin exit, is skipped in `-c` mode
                             // (P1.15); interactively the REPL continues.
-                            if !shell.interactive {
-                                shell.fatal_exit = true;
-                            }
+                            shell.mark_fatal();
                             return Flow::Exit(1);
                         }
                         // USERNAME: report but not fatal; the old value
@@ -4073,6 +4063,10 @@ fn builtin_exec(shell: &mut Shell, args: &[String], redirs: &[Redir]) -> Flow {
             Some(p) => p,
             None => {
                 eprintln!("rsh: command not found: {name}");
+                // A failed `exec` is a special-builtin failure: the shell
+                // exits even interactively (zsh-verified), so flag `exiting`
+                // for the REPL (roadmap P1.17).
+                shell.exiting = true;
                 return Flow::Exit(127);
             }
         };

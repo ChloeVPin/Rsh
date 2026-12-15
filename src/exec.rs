@@ -35,35 +35,47 @@ impl Shell {
         eprintln!("rsh: {msg}");
     }
 
+    /// Fatal-error flow shared by every fatal class (expansion failures,
+    /// for-arith header errors, ...): report, close pending fds, return
+    /// Exit(1). `mark_fatal` records the sticky state only in non-interactive
+    /// shells — interactively the line aborts but the REPL continues and
+    /// children keep their EXIT traps (roadmap P1.15/P1.17).
+    fn fatal_flow(&mut self, msg: &str) -> Flow {
+        self.error(msg);
+        self.close_pending_fds();
+        self.mark_fatal();
+        Flow::Exit(1)
+    }
+
+    /// Handle a `pop_scope` ID-restore result at a function exit: a failed
+    /// restore of a function-local ID parameter is fatal — it overrides the
+    /// body's flow and aborts the caller's list with the body's status
+    /// (zsh). Returns None when the restore succeeded.
+    fn id_restore_flow(&mut self, r: Result<(), String>, st: i32) -> Option<Flow> {
+        match r {
+            Err(e) => {
+                self.error(&e);
+                self.mark_fatal();
+                Some(Flow::Exit(st))
+            }
+            Ok(()) => None,
+        }
+    }
+
     /// zsh treats expansion failures as fatal in non-interactive shells.
     /// Interactively the rest of the line is still aborted (Exit flow —
     /// pty-verified: `print *.zzzNo; print AF` prints no AF) but no fatal
     /// state is recorded: the REPL continues, the EXIT trap runs at session
     /// end and statuses are not overridden (roadmap P1.17).
     fn expansion_failure(&mut self, e: String) -> Flow {
-        self.error(&e);
-        self.close_pending_fds();
-        if self.interactive {
-            Flow::Exit(1)
-        } else {
-            self.fatal_exit = true;
-            Flow::Exit(1)
-        }
+        self.fatal_flow(&e)
     }
 
-    /// Fatal error in a `for ((...))` arithmetic header (parse or eval): the
-    /// same fatality model as expansion failures, reported at the point the
-    /// offending header part is reached (roadmap P1.16). Interactively the
-    /// rest of the line is aborted but the REPL continues (P1.17).
+    /// Fatal error in a `for ((...))` arithmetic header (parse or eval),
+    /// reported at the point the offending header part is reached (roadmap
+    /// P1.16); same model as expansion failures.
     fn for_arith_fatal(&mut self, msg: &str) -> Flow {
-        self.error(msg);
-        self.close_pending_fds();
-        if self.interactive {
-            Flow::Exit(1)
-        } else {
-            self.fatal_exit = true;
-            Flow::Exit(1)
-        }
+        self.fatal_flow(msg)
     }
 
     // ---------------- Lists and pipelines ----------------
@@ -99,6 +111,10 @@ impl Shell {
                     self.last_status = st;
                     self.check_pending_trap();
                     if st != 0 && self.options.errexit && self.errexit_suppress == 0 {
+                        // errexit ends the session: flag `exiting` so the
+                        // interactive REPL returns (a fatal-class line abort
+                        // must NOT end it — roadmap P1.17).
+                        self.exiting = true;
                         return Flow::Exit(st);
                     }
                 }
@@ -899,12 +915,8 @@ impl Shell {
                 // A failed restore of a function-local ID parameter is fatal:
                 // it aborts the rest of the caller's list (zsh). Interactively
                 // the REPL continues (no sticky fatal state, P1.17).
-                if let Err(e) = id_restore_err {
-                    sh.error(&e);
-                    if !sh.interactive {
-                        sh.fatal_exit = true;
-                    }
-                    return Flow::Exit(flow.status());
+                if let Some(f) = sh.id_restore_flow(id_restore_err, flow.status()) {
+                    return f;
                 }
                 match flow {
                     Flow::Return(st) => Flow::Normal(st),
@@ -1192,7 +1204,7 @@ impl Shell {
                 // A parse error fails just this command (zsh defers it to
                 // execution): status 2, the script continues (P1.16).
                 Err(msg) => {
-                    self.error(&msg);
+                    self.error(msg);
                     Flow::Normal(2)
                 }
             },
@@ -1413,12 +1425,8 @@ impl Shell {
         // overrides the body's flow and aborts the caller's list (zsh),
         // returning the body's status; the script-vs-`-c` difference lives
         // in `finish` (P1.15). Interactively the REPL continues (P1.17).
-        if let Err(e) = id_restore_err {
-            self.error(&e);
-            if !self.interactive {
-                self.fatal_exit = true;
-            }
-            return Flow::Exit(flow.status());
+        if let Some(f) = self.id_restore_flow(id_restore_err, flow.status()) {
+            return f;
         }
         match flow {
             Flow::Return(st) => Flow::Normal(st),
@@ -1889,12 +1897,8 @@ impl Shell {
         // A failed restore of a function-local ID parameter is fatal: it
         // aborts the rest of the caller's list (zsh). Interactively the
         // REPL continues (no sticky fatal state, P1.17).
-        if let Err(e) = id_restore_err {
-            self.error(&e);
-            if !self.interactive {
-                self.fatal_exit = true;
-            }
-            return Flow::Exit(flow.status());
+        if let Some(f) = self.id_restore_flow(id_restore_err, flow.status()) {
+            return f;
         }
         match flow {
             Flow::Return(st) => Flow::Normal(st),

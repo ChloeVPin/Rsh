@@ -380,18 +380,28 @@ pub struct Shell {
     pub last_arg: String,
     pub exit_trap_ran: bool,
     /// Set when a fatal error (expansion failure, failed ID/readonly
-    /// assignment, math error) aborts a non-interactive shell: zsh skips
-    /// the EXIT trap in that case.
+    /// assignment, math error, for-arith header error) aborts the shell.
+    /// State machine (roadmap P1.15/P1.17, verified against zsh 5.9):
+    /// - never set interactively — use `mark_fatal` (a fatal line aborts
+    ///   interactively via its Exit flow but leaves no sticky state, so
+    ///   children keep their EXIT traps and the final status is kept);
+    /// - child shells (subshell/cmdsub/pipe) skip their EXIT trap whenever
+    ///   it is set, regardless of input mode;
+    /// - the main shell skips its EXIT trap only in `-c` mode
+    ///   (`command_string_input`); script/stdin input runs the trap and
+    ///   `finish` forces exit status 1;
+    /// - interactive session end is governed by `exiting`, not this flag.
     pub fatal_exit: bool,
     /// True when the top-level input is a `-c` command string: zsh skips the
     /// EXIT trap on fatal errors only in that mode — script-file/stdin input
     /// runs the trap anyway (roadmap P1.15, verified against zsh 5.9).
     pub command_string_input: bool,
-    /// Set by the `exit` builtin when it ends the shell. The interactive
-    /// REPL returns on `Flow::Exit` only for this reason; other Exit flows
-    /// (fatal-class errors like a nomatch or a failed ID assignment) abort
-    /// the rest of the current line — as zsh does interactively — but the
-    /// REPL continues with the next line (roadmap P1.17).
+    /// Set when an Exit flow should END the interactive session: the `exit`
+    /// builtin, an `errexit` abort, or a failed `exec`. The REPL returns on
+    /// `Flow::Exit` only when this is set; other Exit flows (fatal-class
+    /// errors like a nomatch or a failed ID assignment) abort the rest of
+    /// the current line — as zsh does interactively — but the REPL continues
+    /// with the next line (roadmap P1.17).
     pub exiting: bool,
     /// ID parameters declared local with a value, paired with their
     /// pre-local value so `pop_scope` can undo the setuid()/setgid() side
@@ -1076,6 +1086,17 @@ impl Shell {
     /// UID-family restore syscall — fatal, like a failed assignment (the
     /// caller converts its flow to `Flow::Exit`); USERNAME failures are
     /// reported and skipped, as everywhere else.
+    /// Record a fatal error, unless the session is interactive: interactively
+    /// a fatal aborts the current line via its Exit flow but leaves no sticky
+    /// state (children keep their EXIT traps, the final status is kept —
+    /// roadmap P1.17). Every `fatal_exit = true` site goes through here so
+    /// the interactive gate cannot be forgotten.
+    pub fn mark_fatal(&mut self) {
+        if !self.interactive {
+            self.fatal_exit = true;
+        }
+    }
+
     pub fn pop_scope(&mut self) -> Result<(), String> {
         if self
             .scopes
