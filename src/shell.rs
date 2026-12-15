@@ -713,6 +713,12 @@ impl Shell {
         // after the environment import, overriding inherited values (zsh
         // behavior): UID/EUID/GID/EGID/USERNAME plus read-only PPID.
         sh.seed_id_params();
+        // getopts state (zsh): OPTIND is an integer initialized to 1 and
+        // OPTARG is the empty string; neither is exported.
+        let mut optind = Var::scalar("1");
+        optind.integer = true;
+        sh.global.insert("OPTIND".into(), optind);
+        sh.global.insert("OPTARG".into(), Var::scalar(""));
         if !sh.global.contains_key("PATH") {
             sh.global.insert(
                 "PATH".into(),

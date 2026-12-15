@@ -419,7 +419,7 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
             Flow::Continue(n)
         }
         "history" => Flow::Normal(builtin_history(shell, args)),
-        "getopts" => Flow::Normal(builtin_getopts(shell, args)),
+        "getopts" => builtin_getopts(shell, args),
         "zmodload" => Flow::Normal(shell.builtin_zmodload(args)),
         "zprof" => Flow::Normal(shell.builtin_zprof(args)),
         "log" => Flow::Normal(shell.builtin_log(args)),
@@ -3790,10 +3790,10 @@ fn builtin_history(shell: &mut Shell, args: &[String]) -> i32 {
     0
 }
 
-fn builtin_getopts(shell: &mut Shell, args: &[String]) -> i32 {
+fn builtin_getopts(shell: &mut Shell, args: &[String]) -> Flow {
     if args.len() < 2 {
-        err("getopts: usage: getopts optstring name [arg ...]\n");
-        return 2;
+        err("not enough arguments\n");
+        return Flow::Normal(1);
     }
     let optstring = &args[0];
     let name = &args[1];
@@ -3802,40 +3802,73 @@ fn builtin_getopts(shell: &mut Shell, args: &[String]) -> i32 {
     } else {
         shell.positional.clone()
     };
-    let optind: usize = shell
-        .get_str("OPTIND")
-        .parse()
-        .ok()
-        .filter(|n| *n >= 1)
-        .unwrap_or(1);
+    // zsh keeps the position within the current option word across calls,
+    // keyed on OPTIND: the saved position is reused only while OPTIND still
+    // holds the value the previous call wrote; any other value starts fresh.
+    // Values below 1 are clamped to 1 and the variable rewritten.
+    let raw_optind: i64 = shell.get_str("OPTIND").parse().unwrap_or(0);
+    let seen: Option<i64> = shell
+        .get_var("__rsh_optind")
+        .and_then(|v| v.value.as_scalar().parse().ok());
+    let mut charpos: usize = if seen == Some(raw_optind) {
+        shell
+            .get_var("__rsh_optpos")
+            .and_then(|v| v.value.as_scalar().parse().ok())
+            .unwrap_or(1)
+    } else {
+        1
+    };
+    let optind: usize = if raw_optind >= 1 {
+        raw_optind as usize
+    } else {
+        shell.set_scalar("OPTIND", "1");
+        1
+    };
     let mut idx = optind - 1;
-    let mut charpos: usize = shell
-        .get_var("__rsh_optpos")
-        .and_then(|v| v.value.as_scalar().parse().ok())
-        .unwrap_or(1);
+    // Write OPTIND plus the saved position state in one step.
+    macro_rules! set_pos {
+        ($ind:expr, $pos:expr) => {
+            shell.set_scalar("OPTIND", $ind.to_string());
+            shell.set_scalar("__rsh_optind", $ind.to_string());
+            shell.set_scalar("__rsh_optpos", $pos.to_string());
+        };
+    }
     if idx >= params.len() {
-        shell.set_scalar("OPTARG", "");
-        return 1;
+        if let Ok(cur) = shell.get_str("OPTIND").parse::<i64>() {
+            set_pos!(cur, 1);
+        }
+        return Flow::Normal(1);
     }
     let arg = &params[idx];
     if !arg.starts_with('-') || arg == "-" {
-        shell.set_scalar("OPTARG", "");
-        return 1;
+        if let Ok(cur) = shell.get_str("OPTIND").parse::<i64>() {
+            set_pos!(cur, 1);
+        }
+        return Flow::Normal(1);
     }
     if arg == "--" {
-        shell.set_scalar("OPTIND", (idx + 2).to_string());
-        shell.set_scalar("OPTARG", "");
-        return 1;
+        set_pos!(idx + 2, 1);
+        return Flow::Normal(1);
     }
     let chars: Vec<char> = arg.chars().collect();
     if charpos >= chars.len() {
         idx += 1;
-        shell.set_scalar("OPTIND", (idx + 1).to_string());
-        shell.set_scalar("__rsh_optpos", "1");
+        set_pos!(idx + 1, 1);
         return builtin_getopts(shell, args);
     }
     let c = chars[charpos];
     charpos += 1;
+    // Every path below assigns the name variable; a readonly name is fatal
+    // (zsh: print, abort the rest of the list, status 0) and is reported
+    // before the bad-option/argument-expected messages.
+    if shell.get_var(name).map(|v| v.readonly).unwrap_or(false) {
+        shell.error(&format!("{name}: read-only variable"));
+        return if shell.interactive {
+            Flow::Normal(0)
+        } else {
+            Flow::Exit(0)
+        };
+    }
     let silent = optstring.starts_with(':');
     let spec = optstring.trim_start_matches(':');
     let needs_arg = spec
@@ -3843,15 +3876,16 @@ fn builtin_getopts(shell: &mut Shell, args: &[String]) -> i32 {
         .map(|p| spec[p + 1..].starts_with(':'))
         .unwrap_or(false);
     if !spec.contains(c) {
-        shell.set_scalar(name, "?");
-        shell.set_scalar("OPTARG", c.to_string());
-        if charpos >= chars.len() {
-            idx += 1;
-            charpos = 1;
+        // Invalid option: zsh reports "-{c}" unless silent, sets OPTARG to
+        // the offending character only in silent mode, and defers advancing
+        // past this word to the next call.
+        if !silent {
+            err(&format!("bad option: -{c}\n"));
         }
-        shell.set_scalar("OPTIND", (idx + 1).to_string());
-        shell.set_scalar("__rsh_optpos", charpos.to_string());
-        return 0;
+        shell.set_scalar(name, "?");
+        shell.set_scalar("OPTARG", if silent { c.to_string() } else { String::new() });
+        set_pos!(idx + 1, charpos);
+        return Flow::Normal(0);
     }
     if needs_arg {
         if charpos < chars.len() {
@@ -3864,22 +3898,27 @@ fn builtin_getopts(shell: &mut Shell, args: &[String]) -> i32 {
             idx += 2;
             charpos = 1;
         } else {
-            shell.set_scalar(name, if silent { ":".into() } else { "?".to_string() });
-            shell.set_scalar("OPTARG", c.to_string());
-            idx += 1;
-            charpos = 1;
+            // Missing argument: the name becomes ":" when silent, otherwise
+            // "?"; OPTARG holds the option character only in silent mode;
+            // the advance is deferred.
+            if !silent {
+                err(&format!("argument expected after -{c} option\n"));
+            }
+            shell.set_scalar(name, if silent { ":" } else { "?" });
+            shell.set_scalar("OPTARG", if silent { c.to_string() } else { String::new() });
+            set_pos!(idx + 1, charpos);
+            return Flow::Normal(0);
         }
-    } else {
-        shell.set_scalar("OPTARG", "");
-        if charpos >= chars.len() {
-            idx += 1;
-            charpos = 1;
-        }
+        shell.set_scalar(name, c.to_string());
+        set_pos!(idx + 1, charpos);
+        return Flow::Normal(0);
     }
+    // No-argument option: OPTARG is emptied; when the word is exhausted the
+    // advance is deferred (zsh keeps OPTIND until the next call).
+    shell.set_scalar("OPTARG", "");
     shell.set_scalar(name, c.to_string());
-    shell.set_scalar("OPTIND", (idx + 1).to_string());
-    shell.set_scalar("__rsh_optpos", charpos.to_string());
-    0
+    set_pos!(idx + 1, charpos);
+    Flow::Normal(0)
 }
 
 // ---------------- exec ----------------

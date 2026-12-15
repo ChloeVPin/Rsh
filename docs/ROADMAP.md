@@ -83,8 +83,28 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       (builtin_typeset uses declare_local/set_var_full). zsh triggers the
       setuid/setgid side effects there (verified). Hook the typeset path or
       route typed value assignment through assign_var.
-- [ ] P1.2 Special params: OPTARG OPTIND + verify `getopts` sets/updates both
-      (COMPATIBILITY claims "basic POSIX"; zsh getopts sets OPTIND/OPTARG).
+- [x] P1.2 Special params: OPTARG OPTIND + getopts — done. Verified zsh
+      semantics empirically (40+ probes): OPTIND seeds as integer 1 and
+      OPTARG as "" (neither exported); usage error "not enough arguments"
+      status 1; OPTIND<1 clamps to 1 with the variable rewritten (integer
+      param, so arithmetic on assign: 0x10→16, abc→0). Option processing
+      quirks reproduced: (a) DEFERRED advance — no-arg/invalid/missing-arg
+      options mark the word exhausted but keep OPTIND until the next call
+      (IND lags inside the loop; final IND matches POSIX); (b) mid-word
+      position persists across calls AND across `set --`, keyed on OPTIND:
+      the saved position is reused only while OPTIND still holds the value
+      the previous call wrote (hidden __rsh_optind/__rsh_optpos); (c)
+      OPTARG holds the offending char only in colon mode, emptied in plain
+      mode for invalid/missing; (d) missing-arg name is ":" (silent) / "?"
+      (plain) with "argument expected after -{c} option" error; invalid
+      prints "bad option: -{c}"; (e) OPTARG preserved when getopts returns
+      done; (f) readonly NAME variable: error, aborts the list, status 0
+      (reported before bad-option/missing messages); readonly OPTARG/OPTIND
+      are silently bypassed. Compat test 112.
+- [ ] P1.14 `$+name` unbraced is-set test: zsh expands `$+OPTARG`/`$+PATH`
+      (no braces) to 0/1; rsh leaves the word literal (verified: only
+      `${+name}` works). Fix in the expansion scanner; pin with a compat
+      test covering `$+`/`${+` for set/unset/special names.
 - [ ] P1.3 Special params: FIGNORE CDPATH MAILPATH MAILCHECK (+ mail warning
       semantics on prompt in interactive shells — probe zsh).
 - [ ] P1.4 Special params: COLUMNS LINES TTY TMPPREFIX FUNCNEST (COLUMNS/LINES
@@ -132,6 +152,18 @@ Missing builtins (23), grouped; one commit per group:
 - [ ] P2.9 Options batch C (zle/display, do with P4): LISTMAX-related
       LIST_* AUTOLIST AUTOMENU BASH_AUTOLIST MENUCOMPLETE SINGLELINEZLE
       ZLE HUP NOTIFY BGNICE (exists as bg_nice? canonicalize) etc.
+- [ ] P2.10 Builtin option-parsing model: zsh scans each post-expansion
+      argument starting with "-" char-by-char (combined flags like `-nr`,
+      unknown flag → "bad option: -{c}" error, flags that take values
+      consume the next word, e.g. print's `-v` takes an identifier:
+      `print -v 1+1` → "not an identifier: 1+1"); rsh exact-matches whole
+      option words and silently treats unknown ones as arguments (verified:
+      `opts=-verbose...; print "$opts"` — zsh re-parses the expanded word,
+      rsh prints it). Audit which builtins diverge (print confirmed; check
+      printf, test/[ , local/declare flags, etc.) and align the parser.
+- [ ] P2.11 typeset display: integer params print as `-i10` in zsh
+      (`typeset -p OPTIND` → "typeset -i10 OPTIND=1"); rsh prints `-i`.
+      Check zsh's full attribute display order/format while there.
 
 ## P3 — modules (16 absent; verify-existing first)
 
@@ -199,3 +231,12 @@ Missing builtins (23), grouped; one commit per group:
   Prefix ID assignment on a compsys-helper command drops the syscalls
   (completion-internal, theoretical). typeset/local-with-value deferred to
   P1.13 to keep P1.1 shippable.
+- 2026-12-15: P1.2 — reproduce zsh's getopts quirks verbatim even where they
+  look like upstream bugs: deferred OPTIND advance for no-arg/invalid/
+  missing-arg options (IND lags inside the loop), and mid-word position
+  persisting across `set --` keyed on the OPTIND value (hidden
+  __rsh_optind/__rsh_optpos). readonly-name abort uses status 0 (zsh:
+  `readonly oo; getopts "a" oo; print AFTER` skips AFTER, script exits 0).
+  readonly message keeps rsh's "{name}: read-only variable" order (zsh:
+  "read-only variable: {name}") — P5.1 aligns all error messages. Usage
+  error message/status matched to zsh ("not enough arguments", 1).

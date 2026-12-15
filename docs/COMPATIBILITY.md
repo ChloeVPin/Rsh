@@ -143,7 +143,9 @@ assigns it to `name` (also `{name}<file`, `{name}>&1`).
 `$?`, `$status`, `$#`, `$@`, `$*`, `$0`-`$9` and `${10}`, `$$`, `$!`, `$-`,
 `$_`, `$argv`, `$ARGC`, `$pipestatus`, `$RANDOM`, `$SECONDS`, `$LINENO`,
 `$EPOCHSECONDS`, `$EPOCHREALTIME`, `$epochtime`, `$ZSH_SUBSHELL`, `$funcstack`,
-`$functrace`, `$funcfiletrace`, `$+name` (is-set test), and the
+`$functrace`, `$funcfiletrace`, `${+name}` (is-set test; unbraced `$+name`
+pending, roadmap P1.14), `OPTIND`/`OPTARG`
+(see `getopts`), and the
 `zsh/parameter`-style pseudo-parameters `$commands`, `$functions`, `$aliases`,
 `$builtins`, `$options`, `$parameters`, `$history`, `$dirstack`, `$reswords`,
 `$jobstates`, `$jobtexts`, `$modules` (subscriptable, with `(k)`/`(v)`, and
@@ -200,7 +202,7 @@ wired to the syscalls (roadmap P1.13).
 | `mkdir`, `rmdir`, `rm`, `mv`, `ln`, `chmod`, `chown`, `chgrp`, `sync` | the `zsh/files` commands |
 | `private` | `zsh/param/private`: like `local` but invisible to called functions |
 | `history` | print only |
-| `getopts` | basic POSIX behaviour |
+| `getopts` | zsh-faithful: `OPTIND` (integer, seeded 1, clamped ≥1) / `OPTARG` (seeded ""); deferred OPTIND advance for no-arg/invalid/missing-arg options; colon-mode `:`/`?` names and `bad option`/`argument expected` errors; readonly name aborts with status 0 |
 | `zmodload` | tracks loaded modules; supports `-A`/`-R` aliases, `-F` feature selection, and `-aF` builtin, math-function, and parameter autoloads |
 | `autoload`, `unfunction`, `functions` | `autoload` loads functions from `fpath` on first call |
 
