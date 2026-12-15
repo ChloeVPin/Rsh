@@ -41,10 +41,11 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
 
 ## P0 — divergences (fix first)
 
-- [ ] P0.1 `$options` canonical names diverge: rsh lists `HISTIGNORDUPS`,
-      zsh lists `HISTIGNOREDUPS` (rsh accepts both spellings on setopt but the
-      canonical name leaks through `$options`). Also audit all 52 rsh option
-      canonical names against zsh's list. Compat test: canonical names match.
+- [x] P0.1 `$options` canonical names diverge: rsh listed `HISTIGNORDUPS`,
+      zsh lists `HISTIGNOREDUPS` (commit 0c4874b; old misspelling now
+      rejected like zsh; compat test 110). The remaining rsh canonical names
+      match zsh's keys; NOUNSET is a deliberate rsh-only extension (Decision
+      log).
 - [ ] P0.2 COMPATIBILITY.md internal contradiction on history expansion
       (Interactive section says supported; Limitations says not performed —
       both are true for different modes; tighten wording). Docs-only.
