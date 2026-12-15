@@ -4258,8 +4258,12 @@ pub fn run_repl(shell: &mut Shell) -> i32 {
         if nonempty {
             initial = shell.pushed_line.take();
         }
+        // Only the `exit` builtin ends the REPL (it sets `exiting`).
+        // Fatal-class errors (Flow::Exit from expansion_failure et al.)
+        // abort the rest of the current line but the REPL continues — zsh
+        // interactive behavior, pty-verified (roadmap P1.17).
         match flow {
-            Flow::Exit(st) => return st,
+            Flow::Exit(st) if shell.exiting => return st,
             _ => {}
         }
     }

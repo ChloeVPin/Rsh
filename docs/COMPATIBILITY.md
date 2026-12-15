@@ -403,7 +403,11 @@ The wording of error messages differs from zsh (`rsh: ...`). Semantics that
 are matched:
 
 - A failed filename generation is fatal in a non-interactive shell
-  (`no matches found`), exactly as zsh behaves.
+  (`no matches found`), exactly as zsh behaves. Interactively it (like
+  other fatal-class errors — failed ID/readonly assignments, math
+  expansion) aborts the rest of the current line but the prompt comes back:
+  the session continues, the EXIT trap runs at the end, and `exit N` keeps
+  N (natural EOF exits with the last status).
 - `command not found` gives status 127; non-executable/permission failures 126.
 - Signals reported as `128 + signal`.
 - A `return` in a sourced file stops that file; `exit` exits the shell.

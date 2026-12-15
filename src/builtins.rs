@@ -394,6 +394,10 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
                 .first()
                 .and_then(|s| s.parse::<i32>().ok())
                 .unwrap_or(shell.last_status);
+            // Mark the shell as exiting so the interactive REPL returns on
+            // this Exit flow; other Exit flows only abort the current line
+            // interactively (roadmap P1.17).
+            shell.exiting = true;
             Flow::Exit(st & 0xff)
         }
         "return" => {

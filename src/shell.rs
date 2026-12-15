@@ -387,6 +387,12 @@ pub struct Shell {
     /// EXIT trap on fatal errors only in that mode — script-file/stdin input
     /// runs the trap anyway (roadmap P1.15, verified against zsh 5.9).
     pub command_string_input: bool,
+    /// Set by the `exit` builtin when it ends the shell. The interactive
+    /// REPL returns on `Flow::Exit` only for this reason; other Exit flows
+    /// (fatal-class errors like a nomatch or a failed ID assignment) abort
+    /// the rest of the current line — as zsh does interactively — but the
+    /// REPL continues with the next line (roadmap P1.17).
+    pub exiting: bool,
     pub errexit_suppress: usize,
     pub child_depth: usize,
     pub last_cmdsub_status: Option<i32>,
@@ -667,6 +673,7 @@ impl Shell {
             exit_trap_ran: false,
             fatal_exit: false,
             command_string_input: false,
+            exiting: false,
             errexit_suppress: 0,
             child_depth: 0,
             last_cmdsub_status: None,

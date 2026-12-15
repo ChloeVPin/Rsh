@@ -212,12 +212,13 @@ fn finish(shell: &mut Shell, st: i32) -> i32 {
     shell.hup_jobs();
     // zsh script/stdin input exits 1 when a fatal error aborted the shell,
     // overriding the last command's status; `-c` command strings keep the
-    // last status (verified against zsh 5.9: script `f(){local UID=7;}; f`
-    // exits 1 while `zsh -fc` with the same text exits 0, and a subshell
-    // containing the function exits 0 in both modes). Interactive sessions
-    // keep the last status too: an explicit `exit N` after a fatal line
-    // still exits N (pty-verified), and fatal_exit is not set there anyway
-    // (expansion/feature failures gate on it already).
+    // last status (verified against zsh 5.9: a script running
+    // `f() { local UID=7; }` then `f` exits 1 while `zsh -fc` with the same
+    // text exits 0, and a subshell containing the function exits 0 in both
+    // modes). Interactive sessions keep the last status too: an explicit
+    // `exit N` after a fatal line still exits N (pty-verified), and
+    // fatal_exit is not set there anyway (expansion/feature failures gate
+    // on it already).
     if shell.fatal_exit && !shell.command_string_input && !shell.interactive {
         return 1;
     }

@@ -123,6 +123,26 @@ find /usr/share/zsh -name '_*' -type f | wc -l           # 998 completion fns
       zsh script mode ran the trap on `typeset UID=7` while `-fc` skipped
       it — all earlier trap probes had used `-fc`. Child traps (subshell/
       cmdsub/pipe) are mode-independent. Compat test 116.
+- [x] P1.17 Interactive fatal model — done. Interactive mode was broken
+      two ways: `expansion_failure` returned Normal(1) so the rest of a
+      fatal line still ran (zsh aborts it — pty-verified for nomatch,
+      readonly violation, math expansion, `||`/`&&`/`!`, function bodies,
+      subshells, cmdsub), and the REPL returned on ANY Flow::Exit, so one
+      fatal line ended the session. Fixed: expansion_failure returns
+      Exit(1) interactively (line abort, no fatal state); the REPL returns
+      only when the `exit` builtin set the new `Shell::exiting` flag;
+      fatal-class errors abort the rest of the line but the REPL continues,
+      the EXIT trap runs at session end, and statuses are never overridden.
+      Children are unaffected by the parent's fatal state (nothing sticky
+      is set interactively). New pty gate: tests/pty_fatal.py (14 cases,
+      zsh-vs-rsh, file-marker assertions); ID/forarith/while-quirk cases
+      join it in their commits.
+- [ ] P1.18 Per-input-unit fatal/trap scoping: `command_string_input` and
+      `fatal_exit` are session-wide, but zsh scopes the fatal-error trap/
+      status rule per input unit — a fatal in a `source`d file under `-c`
+      runs the trap in zsh, skips it in rsh; zsh also exits 126 for fatals
+      in sourced files. Related: a fatal inside `eval` is absorbed by the
+      enclosing function in zsh but not rsh (pre-existing, all fatal paths).
 - [ ] P1.3 Special params: FIGNORE CDPATH MAILPATH MAILCHECK (+ mail warning
       semantics on prompt in interactive shells — probe zsh).
 - [ ] P1.4 Special params: COLUMNS LINES TTY TMPPREFIX FUNCNEST (COLUMNS/LINES
@@ -273,3 +293,15 @@ Missing builtins (23), grouped; one commit per group:
   wins, pty-verified) and never sets `fatal_exit` for expansion failures
   (pre-existing gate) — the `finish` override additionally gates on
   `!interactive` for safety. Child traps stay mode-blind.
+- 2026-12-15: P1.17 — interactive fatal errors abort the rest of the
+  current line (Exit flow, not Normal: pty-verified that zsh skips the rest
+  of `print *.zzzNo; print AF`, including across `||`/`&&`/`!` and function
+  boundaries) but the REPL continues: only the `exit` builtin ends the
+  session (new `Shell::exiting` flag). `fatal_exit` stays unset in
+  interactive mode so no sticky state leaks into children or the final
+  status. Known follow-ups found by review: `command_string_input` is
+  session-wide while zsh scopes the fatal/trap rule per input unit (a fatal
+  in a sourced file under `-c` skips the trap in rsh but runs it in zsh;
+  zsh also exits 126 for fatals in sourced files) — new roadmap item; a
+  fatal inside `eval` is absorbed by the enclosing function in zsh but not
+  rsh (pre-existing, all fatal paths).
