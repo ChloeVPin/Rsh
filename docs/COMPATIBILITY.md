@@ -374,7 +374,10 @@ Other zsh option names are accepted and stored but currently have no effect
   deletes files), `zsh/sched` (`sched` queues commands for the interactive
   loop), `zsh/terminfo` (`$terminfo`, populated from infocmp(1); legacy or
   cancelled capabilities may be absent) and `zsh/files` (`mkdir`, `rmdir`,
-  `rm`, `mv`, `ln`, `chmod`, `chown`, `chgrp`, `sync`), `zsh/zpty` (`zpty`
+  `rm`, `mv`, `ln`, `chmod`, `chown`, `chgrp`, `sync`, plus the load-gated
+  `zf_*` aliases `zf_mkdir`, `zf_rmdir`, `zf_rm`, `zf_mv`, `zf_ln`,
+  `zf_chmod`, `zf_chown`, `zf_chgrp`, `zf_sync` — their error messages keep
+  the unprefixed builtin name), `zsh/zpty` (`zpty`
   pseudo-terminals), `zsh/zle` (custom widgets via `zle -N`), `zsh/watch`
   (`log`, `WATCH` notifications), `zsh/zprof` (function profiling),
   `zsh/net/tcp` (`ztcp`), `zsh/net/socket` (`zsocket`) and `zsh/regex`

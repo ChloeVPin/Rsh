@@ -290,7 +290,7 @@ Missing builtins (23), grouped; one commit per group:
 
 - [x] W0.1 `zsh/computil` registered in PROVIDED_MODULES (the eight comp*
       builtins were already native; only the load status was missing).
-- [ ] W0.2 `zf_*` aliases for zsh/files.
+- [x] W0.2 `zf_*` aliases for zsh/files.
 - [ ] W0.3 zsh/system completion: `zsystem` messages + `flock` option
       semantics (-e -r -t -i -u -f, CLOEXEC, lock-fd tracking).
 - [ ] W0.4 zsh/watch load side effects: WATCH/watch/LOGCHECK/WATCHFMT.
@@ -443,3 +443,11 @@ Missing builtins (23), grouped; one commit per group:
   native, so only the load status was missing. No feature table for
   computil: `zmodload -F` feature listing for provided modules stays
   deferred (W0.8 fixes only the unloaded-module message).
+- 2026-12-16: P3 Wave 0 / W0.2 — `zf_*` builtins (zf_chgrp zf_chmod zf_chown
+  zf_ln zf_mkdir zf_mv zf_rm zf_rmdir zf_sync) gated on zsh/files in
+  loaded_modules, mirroring the system_builtins pattern; they share the base
+  handlers, so their error messages keep the unprefixed name (zsh says
+  "zf_mkdir: ..." — message-prefix divergence, recorded in
+  COMPATIBILITY.md). Compat test 129 avoids `whence -w` output comparison:
+  its "name: type" format is a pre-existing rsh divergence (rsh prints just
+  the name), out of W0.2 scope.

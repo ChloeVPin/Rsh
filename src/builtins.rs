@@ -189,6 +189,22 @@ pub(crate) fn defined_builtin(shell: &Shell, name: &str) -> bool {
             | "comptry"
             | "compvalues"
     ) || crate::module_features::system_builtins(shell).any(|builtin| builtin == name)
+        || (files_alias(name) && shell.loaded_modules.contains(FILES_MODULE))
+}
+
+/// zsh/files module name; its `zf_*` builtins are load-gated (the
+/// unprefixed names are always native in rsh).
+const FILES_MODULE: &str = "zsh/files";
+
+/// The `zf_*` builtins zsh/files registers alongside the unprefixed ones
+/// (files.c bintab): thin aliases sharing the same handlers.
+const FILES_ALIASES: [&str; 9] = [
+    "zf_chgrp", "zf_chmod", "zf_chown", "zf_ln", "zf_mkdir", "zf_mv", "zf_rm", "zf_rmdir",
+    "zf_sync",
+];
+
+fn files_alias(name: &str) -> bool {
+    FILES_ALIASES.contains(&name)
 }
 
 pub fn builtin_names<'a>(shell: &'a Shell) -> impl Iterator<Item = &'a str> + 'a {
@@ -296,6 +312,12 @@ pub fn builtin_names<'a>(shell: &'a Shell) -> impl Iterator<Item = &'a str> + 'a
     .into_iter()
     .filter(move |name| *name != "strftime" || shell.datetime_strftime)
     .chain(crate::module_features::system_builtins(shell))
+    .chain(
+        FILES_ALIASES
+            .iter()
+            .copied()
+            .filter(move |_| shell.loaded_modules.contains(FILES_MODULE)),
+    )
     .map(|name| -> &'a str { name })
     .chain(
         shell
@@ -505,6 +527,18 @@ fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> Flow {
         "chown" => Flow::Normal(shell.builtin_chown(args, false)),
         "chgrp" => Flow::Normal(shell.builtin_chown(args, true)),
         "sync" => Flow::Normal(shell.builtin_sync(args)),
+        // zsh/files `zf_*` aliases: same handlers as the unprefixed names
+        // (zsh's files.c registers both spellings; only the message prefix
+        // would differ, and rsh messages hardcode the base name).
+        "zf_chgrp" => Flow::Normal(shell.builtin_chown(args, true)),
+        "zf_chmod" => Flow::Normal(shell.builtin_chmod(args)),
+        "zf_chown" => Flow::Normal(shell.builtin_chown(args, false)),
+        "zf_ln" => Flow::Normal(shell.builtin_ln(args)),
+        "zf_mkdir" => Flow::Normal(shell.builtin_mkdir(args)),
+        "zf_mv" => Flow::Normal(shell.builtin_mv(args)),
+        "zf_rm" => Flow::Normal(shell.builtin_rm(args)),
+        "zf_rmdir" => Flow::Normal(shell.builtin_rmdir(args)),
+        "zf_sync" => Flow::Normal(shell.builtin_sync(args)),
         "zselect" => Flow::Normal(shell.builtin_zselect(args)),
         "stat" | "zstat" => Flow::Normal(shell.builtin_stat(args)),
         "sysread" => Flow::Normal(shell.builtin_sysread(args)),
