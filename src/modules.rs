@@ -1020,11 +1020,21 @@ impl Shell {
                     match PROVIDED_MODULES.iter().find(|&&m| m == name) {
                         Some(&module) => {
                             self.loaded_modules.insert(module);
+                            let mut st = 0;
                             match module {
                                 "zsh/zprof" => self.profiling = true,
-                                "zsh/watch" => self.watch_enabled = true,
+                                "zsh/watch" => {
+                                    self.watch_enabled = true;
+                                    // boot_ runs on an actual load: install
+                                    // the parameters (created sides start
+                                    // empty — mkarray resets the shared
+                                    // storage) plus the auxiliary defaults.
+                                    st = self.init_watch_params(true);
+                                    self.watch_boot_defaults();
+                                }
                                 _ => {}
                             }
+                            return st;
                         }
                         None => {
                             if !silent {
@@ -1035,6 +1045,15 @@ impl Shell {
                             return 1;
                         }
                     }
+                }
+                // Already loaded: require_module still runs
+                // do_module_features, which re-adds any zsh/watch side
+                // whose paramdef pointer is unset — a stub, a side an
+                // earlier realization left missing, or a collided plain
+                // side (probe MD: a collided load keeps reporting 2).
+                if name == "zsh/watch" {
+                    self.watch_enabled = true;
+                    return self.init_watch_params(false);
                 }
                 return 0;
             }
@@ -1110,19 +1129,42 @@ impl Shell {
                 if let Some(name) = self.loaded_modules.get(name).copied() {
                     self.loaded_modules.remove(name);
                     match name {
-                        "zsh/watch" => self.watch_enabled = false,
+                        "zsh/watch" => {
+                            self.watch_enabled = false;
+                            self.clear_watch_params();
+                        }
                         "zsh/zprof" => self.profiling = false,
                         _ => {}
                     }
+                } else if name == "zsh/watch" {
+                    // zsh keeps the modulestab entry for a registered
+                    // module, so -u on an unloaded one succeeds silently
+                    // and the stub restore re-adds any stub an earlier
+                    // `unset` removed (probe JB).
+                    self.restore_watch_stubs();
                 } else if !ignore {
                     err(&format!("zmodload: no such module {name}\n"));
                     status = status.max(1);
                 }
             } else if let Some(&module) = PROVIDED_MODULES.iter().find(|&&m| m == name) {
+                let fresh = !self.loaded_modules.contains(module);
                 self.loaded_modules.insert(module);
                 match module {
                     "zsh/zprof" => self.profiling = true,
-                    "zsh/watch" => self.watch_enabled = true,
+                    "zsh/watch" => {
+                        self.watch_enabled = true;
+                        // A colliding (user-owned) WATCH/watch fails like
+                        // zsh's addparamdef: the module still loads, but
+                        // zmodload reports 2. A load of an already-loaded
+                        // module re-adds unset-paramdef sides without
+                        // running boot_'s defaults.
+                        if fresh {
+                            status = status.max(self.init_watch_params(true));
+                            self.watch_boot_defaults();
+                        } else {
+                            status = status.max(self.init_watch_params(false));
+                        }
+                    }
                     _ => {}
                 }
             } else {
@@ -1241,14 +1283,25 @@ impl Shell {
     }
 
     pub fn builtin_log(&mut self, _args: &[String]) -> i32 {
-        let watch = match self.get_var("WATCH").map(|v| v.value.clone()) {
+        // `log` is an autoloadable builtin stub (add_autobin): calling it
+        // before the module is loaded triggers a full load — every
+        // feature, boot_ included (probe: `log; zmodload -lF` shows
+        // +b:log). A colliding plain side reports the addparamdef errors.
+        if !self.loaded_modules.contains("zsh/watch") {
+            self.loaded_modules.insert("zsh/watch");
+            self.init_watch_params(true);
+            self.watch_boot_defaults();
+            self.watch_enabled = true;
+        }
+        // zsh's dowatch reads the shared $watch array (WATCH is its
+        // colon-joined view); an empty entry acts as a wildcard because
+        // zsh compiles it as an (empty) match pattern.
+        let watch = match self.get_var("watch").map(|v| v.value.clone()) {
             Some(VarValue::Array(a)) => a,
-            Some(VarValue::Scalar(s)) if !s.is_empty() => {
-                s.split_whitespace().map(|x| x.to_string()).collect()
-            }
-            _ => return 0,
+            Some(VarValue::Scalar(s)) if !s.is_empty() => vec![s],
+            _ => Vec::new(),
         };
-        let all = watch.iter().any(|w| w == "all");
+        let all = watch.iter().any(|w| w == "all" || w.is_empty());
         for (user, line, host) in current_users() {
             if !all && !watch.iter().any(|w| w == &user) {
                 continue;
@@ -1267,11 +1320,11 @@ impl Shell {
         if !self.watch_enabled {
             return;
         }
-        let watch = match self.get_var("WATCH").map(|v| v.value.clone()) {
+        // The watcher reads the shared $watch array (zsh dowatch:
+        // `s = watch`), not the WATCH string.
+        let watch = match self.get_var("watch").map(|v| v.value.clone()) {
             Some(VarValue::Array(a)) => a,
-            Some(VarValue::Scalar(s)) if !s.is_empty() => {
-                s.split_whitespace().map(|x| x.to_string()).collect()
-            }
+            Some(VarValue::Scalar(s)) if !s.is_empty() => vec![s],
             _ => return,
         };
         let now = unsafe { libc::time(std::ptr::null_mut()) } as i64;
@@ -1280,7 +1333,7 @@ impl Shell {
             return;
         }
         self.last_watch_check = now;
-        let all = watch.iter().any(|w| w == "all");
+        let all = watch.iter().any(|w| w == "all" || w.is_empty());
         let users: std::collections::HashSet<String> = current_users()
             .into_iter()
             .filter(|(u, _, _)| all || watch.iter().any(|w| w == u))

@@ -293,7 +293,9 @@ Missing builtins (23), grouped; one commit per group:
 - [x] W0.2 `zf_*` aliases for zsh/files.
 - [ ] W0.3 zsh/system completion: `zsystem` messages + `flock` option
       semantics (-e -r -t -i -u -f, CLOEXEC, lock-fd tracking).
-- [ ] W0.4 zsh/watch load side effects: WATCH/watch/LOGCHECK/WATCHFMT.
+- [x] W0.4 zsh/watch load side effects: WATCH/watch/LOGCHECK/WATCHFMT
+      (autoload stubs, per-side realization, unset/resurrect, -u restore,
+      collision status 2, reload adoption; env-inherited sides probe-only).
 - [ ] W0.5 `$zsh_scheduled_events` + sched builtin alignment (-o, -<n>
       delete, display format, time parsing).
 - [ ] W0.6 `echoti` (record terminfo cap TYPE during decode; mini-tparm).
@@ -465,3 +467,38 @@ Missing builtins (23), grouped; one commit per group:
   message tail stays rsh's "module not found" (dlopen path is zsh-only).
   Compat test 130 compares message tails after the last ": " (P5.1 owns the
   {script}:{builtin}:{line}: prefix).
+- 2026-12-16: P3 Wave 0 / W0.4 — zsh/watch reworked to zsh's actual
+  autoload mechanism (module.c/params.c/Modules/watch.c, probe-verified).
+  Startup registers WATCH/watch as PM_AUTOLOAD stubs only (mkbltnmlst.sh →
+  autofeatures FEAT_IGNORE, no AUTOALL): LOGCHECK/WATCHFMT do NOT exist
+  until the first realization runs boot_ (defaults 60 / "%n has %a %l from
+  %m." when absent). The getparamnode trigger fires for the REFERENCED
+  side only: a stub reference loads the module (do_module_features promotes
+  that stub), and boot_'s getnode on the other side promotes it too when it
+  is still a stub — but an absent side (stub removed by `unset`) or a plain
+  environment side is never created by a load (probe ME/MA). Realized sides
+  start empty (boot_'s mkarray(NULL) resets the shared char**; no adoption
+  on a fresh load). unset: a real special side survives as PM_UNSET (rsh
+  holds the Var aside) and the next assignment resurrects it unconditionally
+  (no arming/dirty flags); a stub or plain side is removed and the next
+  assignment creates a plain parameter. `zmodload -u` removes the real sides
+  (pending resurrections die), restores the stubs, leaves LOGCHECK/WATCHFMT
+  and plain (collided) sides untouched, and on an unloaded module still
+  succeeds (rc=0) re-adding stubs. Explicit load of a loaded module is
+  require_module → do_module_features only: no boot_, no storage reset, and
+  missing/stub sides are (re)created ADOPTING the live shared storage
+  (probe MC: re-created WATCH joins "p:q"); a plain side makes every later
+  load report status 2 (two addparamdef error lines) while still loading.
+  $parameters scan renders stubs "undefined" and never triggers; a
+  `$parameters[X]` subscript triggers (getnode). check_watch is gated on
+  the loaded state (zsh registers the preprompt checksched only in boot_).
+  `log` called while unloaded triggers a full load. Divergences kept:
+  $parameters scan lacks the -special/-tied suffixes (pre-existing, rsh
+  renders WATCH "scalar" where zsh says "scalar-special"; ${ (t) } is
+  correct); $modules shows no "autoloaded" entry for zsh/watch until loaded
+  (zsh's bltinmods entry is modulestab-only); the log message format
+  (WATCHFMT vs tab-separated listing) stays — utmp has no USER_PROCESS
+  entries here so both shells print nothing. Env-inherited WATCH/watch
+  (plain side: no stub, never ties, load reports 2, -u skips it silently)
+  is probe-verified (AF3-AF5/KA/KB/MD/JB) but not in test 131 — the harness
+  cannot inject per-section environment. Compat test 131.

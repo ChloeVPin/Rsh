@@ -1207,6 +1207,8 @@ fn read_var(
         _ => {}
     }
     shell.load_autoloaded_parameter(name)?;
+    // An arithmetic reference realizes a zsh/watch autoload stub.
+    shell.watch_realize_named(name);
     let lookup = shell.get_var(name);
     if let Some(crate::module_parameter::ModuleParameter::Clock(clock)) =
         lookup.and_then(|v| v.module_parameter)
@@ -1344,6 +1346,7 @@ fn lvalue_text(shell: &Shell, name: &str, value: Num) -> String {
 fn write_lvalue(shell: &mut Shell, lhs: &ArithExpr, value: Num) -> Result<(), String> {
     if let ArithExpr::Var(name, _) = lhs {
         shell.load_autoloaded_parameter(name)?;
+        shell.watch_realize_named(name);
         if shell.get_var(name).is_some_and(|var| var.readonly) {
             return Err(format!("{name}: read-only variable"));
         }

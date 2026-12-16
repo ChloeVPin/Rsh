@@ -314,6 +314,9 @@ fn expand_parts(
             }
             WordPart::Param(pe) => {
                 shell.load_autoloaded_parameter(&pe.name)?;
+                // Any reference realizes a zsh/watch autoload stub (zsh
+                // getparamnode trigger); covers the trim fast path below.
+                shell.watch_realize_named(&pe.name);
                 if fast_literal_trim(shell, pe, quoted, glob_active, b)? {
                     continue;
                 }
@@ -1462,17 +1465,29 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                         assoc = true;
                     }
                     "parameters" => {
-                        if !shell.module_autoloads.is_empty() {
-                            if let Some(subscript) = &pe.subscript {
-                                let key = expand_word(shell, subscript, Context::NoGlob)?.join("");
-                                shell.load_autoloaded_parameter(&glob::unescape(&key))?;
-                                expanded_subscript = Some(key);
+                        if let Some(subscript) = &pe.subscript {
+                            let key = expand_word(shell, subscript, Context::NoGlob)?.join("");
+                            let key = glob::unescape(&key);
+                            // ${parameters[WATCH]} goes through
+                            // getparamnode, so a stub side realizes here
+                            // and the scan below renders the real types.
+                            shell.watch_realize_named(&key);
+                            if !shell.module_autoloads.is_empty() {
+                                shell.load_autoloaded_parameter(&key)?;
                             }
+                            expanded_subscript = Some(key);
                         }
                         let mut pairs: Vec<(String, String)> = shell
                             .global
                             .iter()
                             .map(|(k, v)| {
+                                if v.watch_stub {
+                                    // PM_AUTOLOAD: the scan does not
+                                    // trigger, so stubs render their
+                                    // autoload type (parameter.c
+                                    // paramtypestr).
+                                    return (k.clone(), "undefined".to_string());
+                                }
                                 if let Some(parameter) = v.module_parameter {
                                     return (k.clone(), parameter.type_name(v.exported));
                                 }
@@ -2046,12 +2061,37 @@ fn eval_param(shell: &mut Shell, pe: &ParamExp, quoted: bool) -> Result<ParamRes
                     if let Some(parameter) = var.module_parameter {
                         return parameter.type_name(var.exported);
                     }
-                    match var.value {
+                    // Attribute order follows zsh (subst.c): base kind, then
+                    // -lower -upper -readonly -export -unique -special. (rsh
+                    // Vars carry none of -local/-left/-right/-tag/-tied/
+                    // -hide/-hideval, so those are never emitted.)
+                    let mut s = match &var.value {
+                        VarValue::Scalar(_) if var.integer => "integer",
+                        VarValue::Scalar(_) if var.float_fmt.is_some() => "float",
                         VarValue::Scalar(_) => "scalar",
                         VarValue::Array(_) => "array",
                         VarValue::Assoc(_) => "association",
                     }
-                    .to_owned()
+                    .to_owned();
+                    if var.lower {
+                        s.push_str("-lower");
+                    }
+                    if var.upper {
+                        s.push_str("-upper");
+                    }
+                    if var.readonly {
+                        s.push_str("-readonly");
+                    }
+                    if var.exported {
+                        s.push_str("-export");
+                    }
+                    if var.unique {
+                        s.push_str("-unique");
+                    }
+                    if var.special {
+                        s.push_str("-special");
+                    }
+                    s
                 });
                 values = vec![kind];
                 array_like = false;

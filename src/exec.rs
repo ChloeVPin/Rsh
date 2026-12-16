@@ -1526,6 +1526,21 @@ impl Shell {
                 return self.assign_id_param(kind, &raw);
             }
         }
+        // Any assignment to a zsh/watch side realizes its autoload stub
+        // (zsh getvalue trigger) before the value logic runs.
+        self.watch_realize_named(name);
+        if name == "WATCH"
+            && !append
+            && matches!(value, VarValue::Array(_))
+            && self
+                .get_var(name)
+                .is_some_and(|v| !matches!(v.value, VarValue::Array(_)))
+        {
+            // zsh rejects array values for the scalar WATCH (fatal); the
+            // set_var wrapper carries the same guard for the paths that
+            // bypass assign_var (prefix assignments and the like).
+            return Err("WATCH: attempt to assign array value to non-array".into());
+        }
         if let Some((base, sub)) = split_name_subscript(name) {
             self.load_autoloaded_parameter(base)?;
             if self.get_var(base).map(|v| v.readonly).unwrap_or(false) {

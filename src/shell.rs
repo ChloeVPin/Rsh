@@ -50,6 +50,17 @@ pub struct Var {
     pub float_fmt: Option<(u32, bool)>,
     /// `private`: visible only in the declaring function scope.
     pub private: bool,
+    /// PM_SPECIAL: a module/shell-owned parameter (e.g. WATCH after
+    /// `zmodload zsh/watch`); shows up as `-special` in `${(t)name}`.
+    pub special: bool,
+    /// PM_AUTOLOAD stub of `zsh/watch` (zsh module.c add_autoparam): the
+    /// parameter exists carrying the module name as its value, and any
+    /// reference (read, `${+X}`, `${(t)X}`, subscript, assignment — but
+    /// not `unset`, which uses getnode2) fires the autoload trigger that
+    /// realizes the whole module. Unsetting a stub removes it; assigning
+    /// afterwards creates a plain parameter (probe: `-u; unset WATCH;
+    /// WATCH=x` is plain).
+    pub watch_stub: bool,
 }
 
 impl Default for Var {
@@ -65,6 +76,8 @@ impl Default for Var {
             unique: false,
             float_fmt: None,
             private: false,
+            special: false,
+            watch_stub: false,
         }
     }
 }
@@ -494,10 +507,19 @@ pub struct Shell {
     /// `zsh/zprof` profiling.
     pub profiling: bool,
     pub profile: HashMap<String, (u64, u64)>,
-    /// `zsh/watch` login monitoring.
+    /// `zsh/watch` login monitoring. `watch_enabled` tracks the module's
+    /// loaded state: zsh registers the preprompt checksched only in boot_,
+    /// so the prompt-time check runs only while the module is loaded.
     pub watch_enabled: bool,
     pub watch_seen: Option<std::collections::HashSet<String>>,
     pub last_watch_check: i64,
+    /// A `unset`-ed WATCH/watch side whose paramtab node survived as
+    /// PM_UNSET (zsh keeps real special nodes on unset; stubs and plain
+    /// parameters are removed). The saved Var is restored with its module
+    /// attributes by the next assignment — unconditionally, exactly like
+    /// zsh clearing PM_UNSET on the surviving node.
+    watch_saved_w: Option<Var>,
+    watch_saved_a: Option<Var>,
     /// Sessions opened by `ztcp`.
     pub tcp_sessions: Vec<TcpSession>,
 }
@@ -745,6 +767,8 @@ impl Shell {
             watch_enabled: false,
             watch_seen: None,
             last_watch_check: 0,
+            watch_saved_w: None,
+            watch_saved_a: None,
             tcp_sessions: Vec::new(),
         };
         // Import the environment.
@@ -763,6 +787,16 @@ impl Shell {
         optind.integer = true;
         sh.global.insert("OPTIND".into(), optind);
         sh.global.insert("OPTARG".into(), Var::scalar(""));
+        // zsh/watch is registered (autoloaded) at startup: init_bltinmods
+        // marks its parameters and the `log` builtin autoloadable, so
+        // WATCH/watch exist as PM_AUTOLOAD stubs whose value is the module
+        // name (never observable — any reference realizes them first).
+        // LOGCHECK/WATCHFMT do NOT exist until the first realization runs
+        // boot_ (probe: fresh `zsh -fc 'print ${+LOGCHECK}'` is 0). A side
+        // inherited from the environment is a plain parameter and gets no
+        // stub, so it never realizes and never ties (probe: an inherited
+        // WATCH keeps its value and stays independent of `watch`).
+        sh.register_watch_stubs();
         if !sh.global.contains_key("PATH") {
             sh.global.insert(
                 "PATH".into(),
@@ -911,7 +945,97 @@ impl Shell {
         self.get_var(name).is_some()
     }
 
+    /// Assign a variable. For the tied WATCH/watch pair (zsh's
+    /// Modules/watch.c shares one char** storage between the two) this
+    /// also resyncs the other side: WATCH is the colon-joined view of the
+    /// watch array. WATCH rejects array values once it exists as a scalar
+    /// (zsh: "attempt to assign array value to non-array", fatal); the
+    /// module-owned `watch` coerces a scalar value into a one-element
+    /// array, while a plain (or created-plain) watch converts its type
+    /// like any ordinary variable.
+    ///
+    /// Assignment goes through zsh's getvalue, so a reference to a stub
+    /// side realizes the module first (watch_realize). A side whose
+    /// paramtab node survived a `unset` as PM_UNSET resurrects with its
+    /// module attributes on the next assignment (probe: `unset WATCH;
+    /// WATCH=y` is `-special`); a removed stub or plain parameter creates
+    /// a plain variable instead.
     pub fn set_var(&mut self, name: &str, value: VarValue) {
+        if matches!(name, "WATCH" | "watch") {
+            self.watch_realize_named(name);
+            let resurrected = if self.get_var(name).is_none() {
+                self.watch_resolve_saved(name)
+            } else {
+                None
+            };
+            if name == "WATCH"
+                && matches!(value, VarValue::Array(_))
+                && self
+                    .get_var(name)
+                    .is_some_and(|v| !matches!(v.value, VarValue::Array(_)))
+            {
+                self.error("WATCH: attempt to assign array value to non-array");
+                self.mark_fatal();
+                return;
+            }
+            // A scalar value into the array-typed `watch` becomes a
+            // one-element array — but only for the module-owned parameter
+            // (a plain watch, or a plain creation, converts its type like
+            // any ordinary variable; zsh probe: `unset watch; watch=(a b);
+            // watch=x` is a scalar).
+            let value = match value {
+                VarValue::Scalar(s)
+                    if name == "watch"
+                        && (self.get_var(name).is_some_and(|v| v.special)
+                            || resurrected.as_ref().is_some_and(|v| v.special)) =>
+                {
+                    VarValue::Array(vec![s])
+                }
+                other => other,
+            };
+            self.set_var_inner(name, value);
+            if let Some(v) = self.get_var_mut(name) {
+                if let Some(saved) = &resurrected {
+                    v.special = saved.special;
+                    v.exported = saved.exported;
+                    v.readonly = saved.readonly;
+                    v.integer = saved.integer;
+                    v.lower = saved.lower;
+                    v.upper = saved.upper;
+                    v.unique = saved.unique;
+                }
+            }
+            self.sync_watch_tie(name, false);
+            return;
+        }
+        self.set_var_inner(name, value);
+    }
+
+    /// Remember a `unset`-ed side of the tied pair for resurrection (zsh
+    /// keeps the PM_UNSET paramtab node; rsh holds the Var aside).
+    pub fn watch_save_dead(&mut self, name: &str, var: Option<Var>) {
+        match name {
+            "WATCH" => self.watch_saved_w = var,
+            "watch" => self.watch_saved_a = var,
+            _ => {}
+        }
+    }
+
+    /// Consume a dead side's pending resurrection. Real special nodes
+    /// survive `unset` as PM_UNSET and the next assignment simply clears
+    /// PM_UNSET — unconditional, no arming or poisoning (zsh params.c
+    /// unsetparam_pm keeps nodes with `(flags & (PM_SPECIAL|PM_REMOVABLE))
+    /// == PM_SPECIAL`; `zmodload -u` removes them via PM_REMOVABLE and
+    /// restores the stubs, so nothing is pending afterwards).
+    fn watch_resolve_saved(&mut self, name: &str) -> Option<Var> {
+        match name {
+            "WATCH" => self.watch_saved_w.take(),
+            "watch" => self.watch_saved_a.take(),
+            _ => None,
+        }
+    }
+
+    fn set_var_inner(&mut self, name: &str, value: VarValue) {
         if let Err(message) = self.load_autoloaded_parameter(name) {
             self.error(&message);
             return;
@@ -1041,6 +1165,9 @@ impl Shell {
         } else {
             self.global.insert(name.to_string(), var);
         }
+        if matches!(name, "WATCH" | "watch") {
+            self.sync_watch_tie(name, false);
+        }
     }
 
     /// Replace a variable binding outright, preserving its scope (used to
@@ -1050,13 +1177,45 @@ impl Shell {
         if name == "PATH" {
             self.invalidate_path();
         }
+        if matches!(name, "WATCH" | "watch") {
+            self.watch_realize_named(name);
+        }
+        let existed = self.get_var(name).is_some();
+        let resurrected = if matches!(name, "WATCH" | "watch") && !existed {
+            self.watch_resolve_saved(name)
+        } else {
+            None
+        };
         for scope in self.scopes.iter_mut().rev() {
             if scope.contains_key(name) {
                 scope.insert(name.to_string(), var);
+                if matches!(name, "WATCH" | "watch") {
+                    self.watch_restore_flags(name, resurrected);
+                    self.sync_watch_tie(name, false);
+                }
                 return;
             }
         }
         self.global.insert(name.to_string(), var);
+        if matches!(name, "WATCH" | "watch") {
+            self.watch_restore_flags(name, resurrected);
+            self.sync_watch_tie(name, false);
+        }
+    }
+
+    /// Re-apply the attributes of a resurrected WATCH/watch parameter.
+    fn watch_restore_flags(&mut self, name: &str, saved: Option<Var>) {
+        if let Some(v) = self.get_var_mut(name) {
+            if let Some(saved) = saved {
+                v.special = saved.special;
+                v.exported = saved.exported;
+                v.readonly = saved.readonly;
+                v.integer = saved.integer;
+                v.lower = saved.lower;
+                v.upper = saved.upper;
+                v.unique = saved.unique;
+            }
+        }
     }
 
     /// Remove a variable from the nearest scope, ignoring readonly.
@@ -1084,6 +1243,314 @@ impl Shell {
             }
         }
         self.global.remove(name).is_some()
+    }
+
+    /// Keep the tied WATCH/watch pair in sync (zsh Modules/watch.c: both
+    /// parameters view one shared char** array, WATCH colon-joined). Only
+    /// a partner that still exists is updated — a removed partner is not
+    /// resurrected (zsh keeps each parameter's unset state separate, so
+    /// `WATCH=x` after `unset watch` leaves `watch` gone). `unset` selects
+    /// the removal semantics: dropping WATCH empties the array (zsh
+    /// stdunsetfn -> colonarr setfn(NULL)); dropping watch blanks WATCH
+    /// (the shared storage goes away, and the join of nothing is "").
+    ///
+    /// The tie lives in each paramtab entry, so it only spans two
+    /// module-owned (special) entries: a plain side — never module-owned,
+    /// or resurrected from a plain saved entry — does not participate (zsh
+    /// probe: `unset WATCH; WATCH=(a b)` leaves `watch` untouched). In
+    /// unset mode the removed side is already gone; its specialness is the
+    /// caller's business (builtin_unset gates on it), here only the partner
+    /// is checked.
+    pub(crate) fn sync_watch_tie(&mut self, name: &str, unset: bool) {
+        let other = if name == "WATCH" { "watch" } else { "WATCH" };
+        let partner_tied = self.get_var(other).is_some_and(|v| v.special);
+        let self_tied = self.get_var(name).is_some_and(|v| v.special);
+        if unset {
+            if !partner_tied {
+                return;
+            }
+        } else if !self_tied || !partner_tied {
+            return;
+        }
+        if name == "WATCH" {
+            if self.get_var("watch").is_some() {
+                let value = if unset {
+                    VarValue::Array(Vec::new())
+                } else {
+                    match self.get_var("WATCH").map(|v| v.value.clone()) {
+                        Some(VarValue::Array(a)) => VarValue::Array(a),
+                        Some(VarValue::Scalar(s)) => {
+                            VarValue::Array(s.split(':').map(str::to_owned).collect())
+                        }
+                        _ => VarValue::Array(Vec::new()),
+                    }
+                };
+                self.set_var_inner("watch", value);
+            }
+        } else if name == "watch" && self.get_var("WATCH").is_some() {
+            let value = if unset {
+                VarValue::Scalar(String::new())
+            } else {
+                match self.get_var("watch").map(|v| v.value.clone()) {
+                    Some(VarValue::Array(a)) => VarValue::Scalar(a.join(":")),
+                    Some(VarValue::Scalar(s)) => VarValue::Scalar(s),
+                    _ => VarValue::Scalar(String::new()),
+                }
+            };
+            self.set_var_inner("WATCH", value);
+        }
+    }
+
+    /// Startup registration of the autoloadable `zsh/watch` (zsh
+    /// init_bltinmods → bltinmods.list → autofeatures "b:log p:WATCH
+    /// p:watch"): the tied pair exist as PM_AUTOLOAD stubs carrying the
+    /// module name as their value — a value no observable path can reach,
+    /// because any reference realizes the stub first. LOGCHECK/WATCHFMT do
+    /// NOT exist yet: boot_ creates them (60 / "%n has %a %l from %m.")
+    /// only when the module first loads. A side inherited from the
+    /// environment is a plain parameter, gets no stub, and stays
+    /// independent of the tie forever (add_autoparam's checkaddparam sees
+    /// the node and skips silently under FEAT_IGNORE).
+    pub fn register_watch_stubs(&mut self) {
+        if self.get_var("WATCH").is_none() {
+            let mut v = Var::scalar(String::new());
+            v.special = true;
+            v.watch_stub = true;
+            self.global.insert("WATCH".to_owned(), v);
+            self.env_cache = None;
+        }
+        if self.get_var("watch").is_none() {
+            let mut v = Var {
+                value: VarValue::Array(Vec::new()),
+                ..Default::default()
+            };
+            v.special = true;
+            v.watch_stub = true;
+            self.global.insert("watch".to_owned(), v);
+            self.env_cache = None;
+        }
+    }
+
+    /// The zsh getparamnode autoload trigger (params.c:523): a reference
+    /// to a PM_AUTOLOAD stub — read, `${+X}`, `${(t)X}`, subscript,
+    /// assignment, `$parameters[X]` (but NOT `unset`, which uses getnode2)
+    /// — fires ensurefeature → require_module for THAT side. While the
+    /// module is unloaded this is a full load whose boot_ then calls
+    /// `paramtab->getnode` on the other side too, and that getnode fires
+    /// the other side's trigger when it is still a stub (probe: fresh
+    /// `print $WATCH` leaves `watch` fully real). A side that is absent
+    /// (a removed stub) or plain (environment) never fires and is left
+    /// alone (probe: `unset watch; WATCH=x` leaves `watch` gone and the
+    /// module unloaded). Realizing is silent: stub → real never fails
+    /// checkaddparam.
+    pub fn watch_realize(&mut self, side: &str) {
+        // The trigger fires for the REFERENCED side only (params.c
+        // getparamnode): a reference to a side that is absent, plain, or
+        // already real never loads the module (probe: after `unset WATCH`
+        // removes the stub, `WATCH=x` stays plain even though `watch` is
+        // still a stub).
+        if !self.get_var(side).is_some_and(|v| v.watch_stub) {
+            return;
+        }
+        if !self.loaded_modules.contains("zsh/watch") {
+            self.loaded_modules.insert("zsh/watch");
+            // do_module_features([side]) promotes the referenced stub to
+            // a real special node...
+            self.watch_make_real(side, watch_empty_value(side));
+            // ...and boot_'s paramtab->getnode on the other side fires
+            // its trigger too when that side is still a stub (by then
+            // require_module finds the module loaded, so this is just
+            // do_module_features([other])). An absent or plain other
+            // side is left alone (probe ME: `unset watch; WATCH=a:b`
+            // leaves `watch` gone).
+            let other = if side == "WATCH" { "watch" } else { "WATCH" };
+            if self.get_var(other).is_some_and(|v| v.watch_stub) {
+                self.watch_make_real(other, watch_empty_value(other));
+            }
+            // boot_ ran: the preprompt checksched is registered and the
+            // two auxiliary parameters get their defaults when absent.
+            self.watch_boot_defaults();
+            self.watch_enabled = true;
+        } else {
+            // Loaded with the stub side left over (only reachable via
+            // partial `zsh/watch -F`): do_module_features alone promotes
+            // the stub — no boot_, no defaults.
+            self.watch_make_real(side, watch_empty_value(side));
+        }
+    }
+
+    /// Name-gated convenience wrapper for call sites that resolve an
+    /// arbitrary parameter name (expansion, assignment, typeset).
+    pub fn watch_realize_named(&mut self, name: &str) {
+        if matches!(name, "WATCH" | "watch") {
+            self.watch_realize(name);
+        }
+    }
+
+    /// Turn a stub side into a real special node with the given (empty)
+    /// value — zsh's checkaddparam drops the stub and addparamdef creates
+    /// the fresh partab node whose u.data points at the shared char**.
+    fn watch_make_real(&mut self, name: &str, value: VarValue) {
+        if let Some(v) = self.get_var_mut(name) {
+            v.value = value;
+            v.special = true;
+            v.watch_stub = false;
+        }
+        self.env_cache = None;
+    }
+
+    /// boot_'s auxiliary parameters: LOGCHECK (integer, 60) and WATCHFMT
+    /// are created only when absent, so user settings survive — including
+    /// across unload/reload (cleanup_ does not touch them: they are not
+    /// partab entries).
+    pub fn watch_boot_defaults(&mut self) {
+        if !self.var_exists("LOGCHECK") {
+            let mut v = Var::scalar("60");
+            v.integer = true;
+            self.set_var_full("LOGCHECK", v);
+        }
+        if !self.var_exists("WATCHFMT") {
+            self.set_var_full("WATCHFMT", Var::scalar("%n has %a %l from %m."));
+        }
+    }
+
+    /// `zmodload -u zsh/watch` on a module that is not loaded: zsh keeps
+    /// the modulestab entry, so the -u succeeds (rc=0) and the stub
+    /// restore re-adds any side whose stub was removed by an `unset`
+    /// (probe: `zmodload; unset WATCH; zmodload -u` → +WATCH is 1 again).
+    /// Real and plain sides cannot exist while unloaded.
+    pub fn restore_watch_stubs(&mut self) {
+        self.register_watch_stubs();
+    }
+
+    /// `zmodload zsh/watch` parameter installation (Modules/watch.c
+    /// partab via checkaddparam/addparamdef). Runs on a fresh load AND on
+    /// a load of an already-loaded module: require_module still calls
+    /// do_module_features, which re-adds any side whose paramdef pointer
+    /// is unset — stubs, missing sides, and collided plain sides (probe:
+    /// a collided environment WATCH makes every later load report 2).
+    ///
+    /// Per side: a stub or missing side becomes a real special node; a
+    /// real special side (set or PM_UNSET) is kept; a plain side cannot
+    /// be added — zsh prints "Can't add module parameter" + "error when
+    /// adding parameter" and the load status becomes 2 while the module
+    /// still loads. A created side reads the shared char** storage, so it
+    /// adopts the other side's current value on a reload (probe MC: a
+    /// re-created WATCH joins the live `watch` array); on a fresh load
+    /// boot_'s mkarray(NULL) resets the storage afterwards, so created
+    /// sides start empty (probe: `zmodload` fresh → WATCH=""). Returns
+    /// zsh's load status (0 or 2).
+    pub fn init_watch_params(&mut self, fresh: bool) -> i32 {
+        let mut status = 0;
+        // WATCH side: a stub is replaced by its real node (zsh
+        // checkaddparam); a real special side (set or PM_UNSET) is kept;
+        // a plain side (environment or an earlier collision) cannot be
+        // added — zsh's addparamdef fails and the load reports 2; a
+        // missing side is created, unless a pending resurrection marks a
+        // surviving PM_UNSET node the load keeps instead (probe HC:
+        // `unset WATCH watch; zmodload` leaves +WATCH 0).
+        let create_w = match self.get_var("WATCH") {
+            Some(v) if v.watch_stub => true,
+            Some(v) if v.special => false,
+            Some(_) => {
+                self.error("Can't add module parameter `WATCH': parameter already exists");
+                self.error("zsh/watch: error when adding parameter `WATCH'");
+                status = 2;
+                false
+            }
+            None if self.watch_saved_w.is_some() => false,
+            None => true,
+        };
+        if create_w {
+            // WATCH is the scalar view of the shared storage: the joined
+            // form (probe MC: a re-created WATCH adopts "p:q").
+            let joined = if fresh {
+                String::new()
+            } else {
+                self.watch_shared_array().join(":")
+            };
+            let mut v = Var::scalar(joined);
+            v.special = true;
+            v.watch_stub = false;
+            self.global.insert("WATCH".to_owned(), v);
+            self.env_cache = None;
+        }
+        // watch side: same rules; the array side adopts the shared storage
+        // directly (probe IC: an empty WATCH yields an empty array).
+        let create_a = match self.get_var("watch") {
+            Some(v) if v.watch_stub => true,
+            Some(v) if v.special => false,
+            Some(_) => {
+                self.error("Can't add module parameter `watch': parameter already exists");
+                self.error("zsh/watch: error when adding parameter `watch'");
+                status = 2;
+                false
+            }
+            None if self.watch_saved_a.is_some() => false,
+            None => true,
+        };
+        if create_a {
+            let storage = if fresh {
+                Vec::new()
+            } else {
+                self.watch_shared_array()
+            };
+            let mut v = Var {
+                value: VarValue::Array(storage),
+                ..Default::default()
+            };
+            v.special = true;
+            v.watch_stub = false;
+            self.global.insert("watch".to_owned(), v);
+            self.env_cache = None;
+        }
+        status
+    }
+
+    /// The shared char** storage as rsh models it: the value of the other
+    /// real special side (WATCH colon-splits, `watch` is the array). A
+    /// missing or plain partner means empty storage (probe IC: creating
+    /// `watch` with an empty WATCH yields an empty array, not [""]).
+    fn watch_shared_array(&self) -> Vec<String> {
+        for (name, scalar) in [("WATCH", true), ("watch", false)] {
+            if let Some(v) = self.get_var(name) {
+                if v.special && !v.watch_stub {
+                    match &v.value {
+                        VarValue::Scalar(s) if scalar && !s.is_empty() => {
+                            return s.split(':').map(str::to_owned).collect()
+                        }
+                        VarValue::Array(a) if !scalar => return a.clone(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// `zmodload -u zsh/watch`: cleanup_ removes the module's own paramdef
+    /// entries — every real special side (set or PM_UNSET) is dropped from
+    /// paramtab and restored as a stub; pending resurrections die with
+    /// them. Stub sides are removed and re-added (net: stub), plain sides
+    /// (environment or load-time collisions) are skipped — their paramdef
+    /// pointer was never set — and keep their values without gaining a
+    /// stub. LOGCHECK/WATCHFMT are not partab entries and survive
+    /// untouched (probe F1: values persist across unload).
+    pub fn clear_watch_params(&mut self) {
+        self.watch_saved_w = None;
+        self.watch_saved_a = None;
+        for name in ["WATCH", "watch"] {
+            let real = self
+                .get_var(name)
+                .is_some_and(|v| v.special && !v.watch_stub);
+            if real {
+                self.unset_var_force(name);
+            }
+        }
+        // The stub restore re-adds every side that has no node now (the
+        // removed reals and anything an earlier `unset` of a stub took
+        // away); existing stubs and plain sides are left as they are.
+        self.register_watch_stubs();
     }
 
     pub fn export_var(&mut self, name: &str, exported: bool) {
@@ -1130,13 +1597,24 @@ impl Shell {
     /// caller converts its flow to `Flow::Exit`); USERNAME failures are
     /// reported and skipped, as everywhere else.
     pub fn pop_scope(&mut self) -> Result<(), String> {
-        if self
-            .scopes
-            .pop()
+        let popped = self.scopes.pop();
+        let resync_watch = popped
+            .as_ref()
+            .is_some_and(|scope| scope.contains_key("WATCH") || scope.contains_key("watch"));
+        if popped
+            .as_ref()
             .is_some_and(|scope| scope.contains_key("PATH"))
         {
             self.env_cache = None;
             self.invalidate_path();
+        }
+        if resync_watch {
+            // A local WATCH/watch went out of scope: resync the tied pair
+            // from the now-visible globals (zsh restores the shared
+            // storage when the local dies). Both directions are a fixed
+            // point once the first resync ran.
+            self.sync_watch_tie("WATCH", false);
+            self.sync_watch_tie("watch", false);
         }
         if let Some(Some(opts)) = self.local_options.pop() {
             self.options = opts;
@@ -1733,6 +2211,17 @@ pub fn bytes_to_string(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// The empty initial value of a realized zsh/watch side: WATCH is the
+/// scalar (colon-joined) view, `watch` the array (Modules/watch.c shares
+/// one char**; boot_'s mkarray(NULL) resets it to empty on load).
+fn watch_empty_value(side: &str) -> VarValue {
+    if side == "WATCH" {
+        VarValue::Scalar(String::new())
+    } else {
+        VarValue::Array(Vec::new())
+    }
 }
 
 fn push_escaped_text(out: &mut String, text: &str) {

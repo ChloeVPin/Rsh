@@ -393,6 +393,25 @@ Other zsh option names are accepted and stored but currently have no effect
   comp* helper builtins of `zsh/computil` (compdescribe, comparguments,
   compvalues, compquote, comptags, comptry, compfiles, compgroups) are also
   supported.
+- **`zsh/watch`** registers its parameters as autoload stubs at startup
+  (zsh's built-in-module mechanism): `WATCH`/`watch` exist from the start
+  but scan as `undefined` in `$parameters`, while `LOGCHECK`/`WATCHFMT` do
+  not exist until the module first loads — any reference to a stub side
+  (read, `${+X}`, `${(t)X}`, subscript, assignment; not `unset`) realizes
+  the module and creates the defaults. A side removed by `unset` of its
+  stub stays gone (a later assignment creates a plain parameter); a real
+  side survives `unset` as unset and resurrects with its module attributes
+  on the next assignment. `zmodload -u` restores the stubs and keeps
+  `LOGCHECK`/`WATCHFMT`; loading an already-loaded module re-creates
+  missing/stub sides adopting the live tied value, and a plain (user)
+  `WATCH`/`watch` makes the load report status 2 while still loading.
+  Divergences: the `$parameters` scan lacks zsh's `-special`/`-tied`
+  suffixes (rsh renders `WATCH` `scalar` where zsh says
+  `scalar-special`; `${ (t) }` renders them correctly), and `$modules` has
+  no `autoloaded` entry for `zsh/watch` until it loads. The `log` listing
+  format (zsh: WATCHFMT-expanded utmp lines; rsh: tab-separated session
+  data) is unobservable in practice — utmp has no `USER_PROCESS` entries
+  in the test environment, so both print nothing.
 - **`zpty`** (pseudo-terminal coprocesses); ordinary coprocesses
   (`coproc`, `>&p`, `<&p`, `print -p`, `read -p`) are supported.
 - **History expansion** applies only to lines typed at an interactive prompt;

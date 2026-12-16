@@ -1492,6 +1492,7 @@ fn builtin_export(shell: &mut Shell, args: &[String]) -> Flow {
             }
             shell.export_var(name, true);
         } else {
+            shell.watch_realize_named(a);
             if let Err(message) = shell.load_autoloaded_parameter(a) {
                 err(&format!("export: {message}\n"));
                 return Flow::Normal(1);
@@ -1743,6 +1744,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> Flow {
         };
         let name = name.to_string();
         if print {
+            shell.watch_realize_named(&name);
             if let Some(v) = shell.get_var(&name) {
                 if !print_module_declaration(&name, v) {
                     out(&typeset_declaration(&name, v));
@@ -1753,6 +1755,7 @@ fn builtin_typeset(shell: &mut Shell, cmd: &str, args: &[String]) -> Flow {
             continue;
         }
         let base = crate::exec::split_name_subscript(&name).map_or(name.as_str(), |(base, _)| base);
+        shell.watch_realize_named(base);
         let auto = shell.has_parameter_placeholder(base);
         let parameter = shell.get_var(&name).and_then(|v| v.module_parameter);
         let use_local = (local_default || (cmd == "typeset" && (parameter.is_some() || auto)))
@@ -2050,7 +2053,37 @@ fn builtin_unset(shell: &mut Shell, args: &[String]) -> i32 {
                 continue;
             }
             shell.unset_parameter_placeholder(base);
-            shell.unset_element(a);
+            // A real special side survives `unset` as a PM_UNSET
+            // paramtab node whose attributes the next assignment
+            // resurrects (zsh unsetparam_pm keeps
+            // `(flags & (PM_SPECIAL|PM_REMOVABLE)) == PM_SPECIAL`); rsh
+            // holds the Var aside. Stubs and plain sides are removed
+            // outright — zsh's unset uses getnode2 (no autoload) and
+            // drops the non-special node, so a later assignment creates
+            // a plain parameter (probe: `-u; unset WATCH; WATCH=x`).
+            let dead = match base {
+                "WATCH" | "watch" => shell
+                    .get_var(base)
+                    .filter(|v| v.special && !v.watch_stub)
+                    .cloned(),
+                _ => None,
+            };
+            let removed = shell.unset_element(a);
+            if removed && subscript.is_none() {
+                // Whole-parameter removal of the tied pair: dropping a
+                // real side frees the shared char** storage, so the
+                // partner — if it is still a set special — blanks
+                // (zsh stdunsetfn; probes AF1/AF2). A removed stub or
+                // plain side has no storage to free. Element removals
+                // resync themselves via unset_element's set_var.
+                match base {
+                    "WATCH" | "watch" if dead.is_some() => {
+                        shell.watch_save_dead(base, dead);
+                        shell.sync_watch_tie(base, true);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
     status
