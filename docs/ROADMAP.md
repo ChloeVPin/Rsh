@@ -286,6 +286,20 @@ Missing builtins (23), grouped; one commit per group:
 
 ## P3 — modules (16 absent; verify-existing first)
 
+### P3 Wave 0 — quick wins (spec: research_p3wave/SPEC.md, one commit each)
+
+- [x] W0.1 `zsh/computil` registered in PROVIDED_MODULES (the eight comp*
+      builtins were already native; only the load status was missing).
+- [ ] W0.2 `zf_*` aliases for zsh/files.
+- [ ] W0.3 zsh/system completion: `zsystem` messages + `flock` option
+      semantics (-e -r -t -i -u -f, CLOEXEC, lock-fd tracking).
+- [ ] W0.4 zsh/watch load side effects: WATCH/watch/LOGCHECK/WATCHFMT.
+- [ ] W0.5 `$zsh_scheduled_events` + sched builtin alignment (-o, -<n>
+      delete, display format, time parsing).
+- [ ] W0.6 `echoti` (record terminfo cap TYPE during decode; mini-tparm).
+- [ ] W0.7 zleparameter: `$widgets` + `$keymaps`.
+- [ ] W0.8 zmodload -F message fix for unloaded non-Feature modules.
+
 - [ ] P3.0 Audit existing modules for completeness gaps: zsh/system
       (syspayload sysstop syscont syswakeup flock fstat sysformat?),
       zsh/datetime (strptime builtin — zsh 5.8+), zsh/zutil (zformat?),
@@ -423,3 +437,9 @@ Missing builtins (23), grouped; one commit per group:
   subshells; `$+HISTFILE` is 1 in rsh (its history subsystem needs the
   param) vs 0 in zsh -f; COLUMNS/TTY keep the no-terminal values even
   interactively.
+- 2026-12-16: P3 Wave 0 / W0.1 — `zsh/computil` registered in
+  PROVIDED_MODULES; the eight comp* builtins (compdescribe comparguments
+  compvalues compquote comptags comptry compfiles compgroups) were already
+  native, so only the load status was missing. No feature table for
+  computil: `zmodload -F` feature listing for provided modules stays
+  deferred (W0.8 fixes only the unloaded-module message).

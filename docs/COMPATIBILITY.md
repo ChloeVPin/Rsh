@@ -380,7 +380,10 @@ Other zsh option names are accepted and stored but currently have no effect
   `zsh/net/tcp` (`ztcp`), `zsh/net/socket` (`zsocket`) and `zsh/regex`
   (`[[ ... -regex-match ... ]]`). Legacy `compctl` completion, `compcall` from
   `zsh/complete`, `private` from `zsh/param/private`, and colored completion
-  listings from `zsh/complist` (`ZLS_COLORS`/`ZLS_COLOURS`) are also supported.
+  listings from `zsh/complist` (`ZLS_COLORS`/`ZLS_COLOURS`), and the eight
+  comp* helper builtins of `zsh/computil` (compdescribe, comparguments,
+  compvalues, compquote, comptags, comptry, compfiles, compgroups) are also
+  supported.
 - **`zpty`** (pseudo-terminal coprocesses); ordinary coprocesses
   (`coproc`, `>&p`, `<&p`, `print -p`, `read -p`) are supported.
 - **History expansion** applies only to lines typed at an interactive prompt;

@@ -2828,6 +2828,7 @@ const PROVIDED_MODULES: &[&str] = &[
     "zsh/complete",
     "zsh/complist",
     "zsh/compctl",
+    "zsh/computil",
     "zsh/datetime",
     "zsh/files",
     "zsh/main",
