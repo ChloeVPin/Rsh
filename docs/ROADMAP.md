@@ -298,7 +298,7 @@ Missing builtins (23), grouped; one commit per group:
       delete, display format, time parsing).
 - [ ] W0.6 `echoti` (record terminfo cap TYPE during decode; mini-tparm).
 - [ ] W0.7 zleparameter: `$widgets` + `$keymaps`.
-- [ ] W0.8 zmodload -F message fix for unloaded non-Feature modules.
+- [x] W0.8 zmodload -F message fix for unloaded non-Feature modules.
 
 - [ ] P3.0 Audit existing modules for completeness gaps: zsh/system
       (syspayload sysstop syscont syswakeup flock fstat sysformat?),
@@ -451,3 +451,17 @@ Missing builtins (23), grouped; one commit per group:
   COMPATIBILITY.md). Compat test 129 avoids `whence -w` output comparison:
   its "name: type" format is a pre-existing rsh divergence (rsh prints just
   the name), out of W0.2 scope.
+- 2026-12-16: P3 Wave 0 / W0.8 — `zmodload -F` on non-Feature modules now
+  mirrors zsh's observable behavior (module.c bin_zmodload_features,
+  probe-verified): query flags (-l/-L/-e) never load and say "module `X' is
+  not yet loaded" (unloaded) or "does not support features" (loaded), -e
+  silences both; the set path without feature operands loads like plain
+  zmodload; set path WITH operands says "does not support features" and
+  leaves the module unloaded (zsh checks operands against the feature
+  table, which rsh's provided modules lack). Deferred: full -F for
+  provided modules (zsh/files b:mkdir etc. would rc=0 in zsh, rsh says
+  "does not support features"); -Fa registration for non-Feature modules
+  (zsh: rc=0 + "autoloaded" state); -P feature-list capture; unknown-module
+  message tail stays rsh's "module not found" (dlopen path is zsh-only).
+  Compat test 130 compares message tails after the last ": " (P5.1 owns the
+  {script}:{builtin}:{line}: prefix).

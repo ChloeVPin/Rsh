@@ -364,7 +364,13 @@ Other zsh option names are accepted and stored but currently have no effect
   `procsubstpid`). These modules support unloading and `zmodload -F` with
   feature toggles, patterns (`-m`), queries (`-e`), and listing (`-l`, `-L`, `-P`).
   `zmodload -aF module b:name`, `f:name`, or `p:name` registers a builtin,
-  math function, or parameter for first-use loading. `zmodload -A` defines
+  math function, or parameter for first-use loading. For modules without a
+  feature table (all of rsh's provided modules except the feature modules),
+  `zmodload -F` query flags (`-l`, `-L`, `-e`) report ``module `X' is not yet
+  loaded`` or ``module `X' does not support features`` (`-e` silences the
+  message), and the set path loads the module when no feature operands are
+  given; feature operands report ``does not support features`` and leave the
+  module unloaded. `zmodload -A` defines
   and lists module aliases; `-R` removes them without unloading the target.
   Many other module features remain available without loading. Other native
   facilities include `zsh/parameter`

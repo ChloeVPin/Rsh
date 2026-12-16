@@ -986,10 +986,57 @@ impl Shell {
                     }
                     return module.configure(self, rest, &options);
                 }
-                err(&format!(
-                    "zmodload: feature selection is unavailable for {name}\n"
-                ));
-                return 1;
+                // Non-feature module: rsh's provided modules carry no
+                // feature table (full -F support for them is deferred,
+                // roadmap P3 Wave 0). Mirror zsh's observable behavior
+                // (module.c bin_zmodload_features): query flags
+                // (-l/-L/-e) never load and report "is not yet loaded"
+                // or "does not support features" (silenced by -e); the
+                // set path loads like a plain zmodload when no feature
+                // operands are given, and reports "does not support
+                // features" otherwise (zsh checks the operand list
+                // against the module's table, which rsh lacks).
+                if options.list || options.commands || options.exists {
+                    if !self.loaded_modules.contains(name) {
+                        if !options.exists {
+                            err(&format!("zmodload: module `{name}' is not yet loaded\n"));
+                        }
+                        return 1;
+                    }
+                    if !options.exists {
+                        err(&format!(
+                            "zmodload: module `{name}' does not support features\n"
+                        ));
+                    }
+                    return 1;
+                }
+                if !rest.is_empty() {
+                    err(&format!(
+                        "zmodload: module `{name}' does not support features\n"
+                    ));
+                    return 1;
+                }
+                if !self.loaded_modules.contains(name) {
+                    match PROVIDED_MODULES.iter().find(|&&m| m == name) {
+                        Some(&module) => {
+                            self.loaded_modules.insert(module);
+                            match module {
+                                "zsh/zprof" => self.profiling = true,
+                                "zsh/watch" => self.watch_enabled = true,
+                                _ => {}
+                            }
+                        }
+                        None => {
+                            if !silent {
+                                err(&format!(
+                                    "zsh: failed to load module `{name}': module not found\n"
+                                ));
+                            }
+                            return 1;
+                        }
+                    }
+                }
+                return 0;
             }
             if !options.commands {
                 err("zmodload: -F requires a module name\n");
